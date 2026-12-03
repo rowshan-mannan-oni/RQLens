@@ -1,7 +1,8 @@
 import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
-import { LoaderCircle, Plus, Sparkles } from "lucide-react";
+import { Compass, LoaderCircle, Plus, Sparkles } from "lucide-react";
+import Link from "next/link";
 
 import { AutoRefresh } from "@/components/auto-refresh";
 import { EmptyState } from "@/components/empty-state";
@@ -70,6 +71,34 @@ export default async function ResearchQuestionsPage(
             evidence behind it.
           </p>
         </div>
+
+        {hasData && !project.brief && (
+          <div className="border-line bg-surface-2 flex items-start gap-3 rounded-lg border px-4 py-3 text-sm">
+            <Compass
+              className="text-brand mt-0.5 h-4 w-4 shrink-0"
+              aria-hidden
+            />
+            <p>
+              <span className="font-medium">
+                Tell the AI what your study is about.
+              </span>{" "}
+              <span className="text-muted">
+                A short research context (aim, type of study, how the data is
+                used) helps it read questions correctly, for example that
+                “accuracy” in a study that trains a model is the model&apos;s
+                error, not a column.
+              </span>{" "}
+              {project.role !== "viewer" && (
+                <Link
+                  href={`/projects/${project.id}/settings#research-context`}
+                  className="link"
+                >
+                  Add a research context
+                </Link>
+              )}
+            </p>
+          </div>
+        )}
 
         {!hasData ? (
           <EmptyState

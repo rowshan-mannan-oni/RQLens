@@ -18,6 +18,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from api.agent.grounding import collect_numbers
+from api.brief import ResearchBrief, research_context
 from api.ingest.names import quote
 from api.semantic.column_retrieval import ColumnRetriever
 from api.semantic.pii import scrub
@@ -65,6 +66,11 @@ class ProjectContext:
     share_samples: bool
     tables: list[TableInfo]
     joins: list[dict[str, Any]] = field(default_factory=list)
+    brief: ResearchBrief | None = None
+
+    def research_context(self) -> dict[str, Any]:
+        """Topic and research brief, as the AI sees them; empty when neither is given."""
+        return research_context(self.topic, self.brief)
 
     def table(self, name: str) -> TableInfo:
         for t in self.tables:

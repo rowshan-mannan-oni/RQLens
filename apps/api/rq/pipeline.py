@@ -63,13 +63,14 @@ async def assess(
         raise ValueError("Parsing and mapping a question need an AI model (LLM_API_KEY).")
     if parsed is None:
         assert client is not None
-        parsed = await mapper.parse(client, text, ctx.topic, pid)
+        parsed = await mapper.parse(client, text, ctx.research_context(), pid)
         mapping = None  # a new parse invalidates any mapping
     if mapping is None:
         assert client is not None
         mapping, problems = await mapper.map_constructs(client, ctx, text, parsed, retriever, pid)
     else:
         mapping, problems = mapper.validate(ctx, mapping)
+        mapping = mapper.split_by_tables(ctx, mapping)
 
     report = await measure(ctx, parsed, mapping, execute, associations)
     rules = apply_rules(report.measurements)
@@ -80,7 +81,7 @@ async def assess(
     try:
         if client is None:
             raise RuntimeError("no AI model configured")
-        writeup, check = await writer.explain(client, text, payload, pid)
+        writeup, check = await writer.explain(client, text, payload, pid, ctx.research_context())
         explained_by = "llm"
     except Exception as exc:  # keep the verdict even when the model is unavailable
         log.warning("rq explanation failed, using rule messages: %s", exc)

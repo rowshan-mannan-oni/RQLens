@@ -44,7 +44,9 @@ class Report:
 
 
 def chosen(construct: MappedConstruct) -> Candidate | None:
-    if construct.status == "rejected" or not construct.candidates:
+    """The column or expression used for a construct; None for a gap, and for constructs that
+    are set by the design or produced by the method, which are never columns."""
+    if construct.source != "data" or construct.status == "rejected" or not construct.candidates:
         return None
     return construct.candidates[0]
 
@@ -70,6 +72,8 @@ def resolve(ctx: ProjectContext, construct: MappedConstruct) -> Resolved:
         table = ctx.table(cand.table)
     except ValueError as exc:
         return Resolved(construct, None, None, None, str(exc))
+    if cand.match == "tables":  # the tables themselves are the groups
+        return Resolved(construct, cand, None, "categorical")
     if cand.match == "derivable" and cand.expression:
         return Resolved(construct, cand, f"({cand.expression})", cand.kind or "numeric")
     col = _column(table, cand.column)
@@ -78,6 +82,21 @@ def resolve(ctx: ProjectContext, construct: MappedConstruct) -> Resolved:
             construct, None, None, None, f"Table {table.table} has no column {cand.column!r}."
         )
     return Resolved(construct, cand, quote(col.name), cand.kind or kind_of(col))
+
+
+def same_tables(ctx: ProjectContext, table: str) -> list[str]:
+    """Tables with the same columns as `table`, starting with it: the same kind of records split
+    into one table per unit (per project, per site). Empty when the table is unknown."""
+    try:
+        columns = {c.name.lower() for c in ctx.table(table).columns}
+    except ValueError:
+        return []
+    others = [
+        t.table
+        for t in ctx.tables
+        if t.table.lower() != table.lower() and {c.name.lower() for c in t.columns} == columns
+    ]
+    return [ctx.table(table).table, *others]
 
 
 def _column(table: TableInfo, name: str | None) -> ColumnInfo | None:
@@ -130,13 +149,22 @@ async def measure(
             role=r.construct.role,
             match=r.candidate.match if r.candidate else None,
             table=r.candidate.table if r.candidate else None,
+            source=r.construct.source,
+            inputs=list(r.construct.inputs),
         )
         for r in resolved
     ]
-    m = Measurements(rq_type=parsed.type, constructs=statuses)
+    experiment = parsed.design == "experiment" or any(
+        c.source == "design" for c in mapping.constructs
+    )
+    m = Measurements(
+        rq_type=parsed.type,
+        constructs=statuses,
+        design="experiment" if experiment else "observational",
+    )
     report = Report(m, errors=[r.error for r in resolved if r.error])
 
-    outcome = next((r for r in resolved if r.construct.role == "dependent" and r.candidate), None)
+    outcome = _outcome(resolved)
     primary = outcome or next((r for r in resolved if r.candidate), None)
     if primary is None or primary.candidate is None:
         return report  # nothing mapped: the gap rules decide
@@ -231,10 +259,16 @@ async def measure(
             share = var.rows[0][1]
             m.outcome_top_share = float(share) if share is not None else None
 
-    # 4. Groups
-    grouping = _grouping(parsed, local, table)
-    if grouping is not None:
+    # 4. Groups. In an experiment the records may come as one table per unit (per project).
+    by_table = next(
+        (r for r in resolved if r.candidate is not None and r.candidate.match == "tables"), None
+    )
+    grouping = None if by_table else _grouping(parsed, local, table, experiment)
+    if by_table is not None:
+        await _table_groups(by_table, ctx, local, outcome, scope, run, m, report)
+    elif grouping is not None:
         m.needs_groups = True
+        m.group_by = grouping.construct.name
         outcome_distinct = (
             f"count(DISTINCT {outcome.expression})"
             if outcome and outcome.expression and outcome is not grouping
@@ -260,7 +294,7 @@ async def measure(
                     + (" …" if len(m.groups) > 8 else ""),
                 }
             )
-    else:
+    elif not experiment:
         m.correlational = any(
             r.construct.role == "independent" and r.kind == "numeric" for r, _ in local
         )
@@ -276,24 +310,100 @@ async def measure(
             m.time_requested = (mapping.time_start, mapping.time_end)
             m.time_coverage = _coverage(start or first, end or last, first, last)
 
-    # 6. Possible confounders, from the profile's associations
-    m.confounders = _confounders(local, associations)
+    # 6. Possible confounders, from the profile's associations. In an experiment the researcher
+    # sets the condition, so nothing in the data confounds it.
+    if not experiment:
+        m.confounders = _confounders(local, associations)
     return report
 
 
+async def _table_groups(
+    by_table: Resolved,
+    ctx: ProjectContext,
+    local: list[tuple[Resolved, ConstructStatus]],
+    outcome: Resolved | None,
+    scope: str,
+    run: Callable[[str, str], Awaitable[QueryResult | None]],
+    m: Measurements,
+    report: Report,
+) -> None:
+    """Complete rows per table, for data split into one table per unit with the same columns."""
+    plain = [r for r, _ in local if r.candidate and r.candidate.column]
+    assert by_table.candidate is not None
+    tables = same_tables(ctx, by_table.candidate.table)
+    if len(tables) < 2:
+        return
+    complete = " AND ".join(f"{r.expression} IS NOT NULL" for r in plain) or "TRUE"
+    outcome_distinct = (
+        f"count(DISTINCT {outcome.expression})"
+        if outcome is not None and outcome in plain
+        else "NULL"
+    )
+    union = " UNION ALL ".join(
+        f"SELECT '{name.replace("'", "''")}' AS grp, count(*) AS n, "
+        f"{outcome_distinct} AS outcome_values FROM {quote(name)} WHERE {scope} AND {complete}"
+        for name in tables[:GROUP_LIMIT]
+    )
+    result = await run("groups", f"SELECT * FROM ({union}) AS g ORDER BY n DESC")
+    if result is None:
+        return
+    m.needs_groups = True
+    m.group_by = by_table.construct.name
+    m.groups = [(str(g), int(n)) for g, n, _ in result.rows]
+    m.constant_groups = [
+        str(g) for g, n, k in result.rows if k is not None and int(k) <= 1 and n > 1
+    ]
+    report.facts.append(
+        {
+            "fact": "groups",
+            "query_id": m.query_ids.get("groups"),
+            "message": f"The records are split into {len(m.groups)} tables with the same "
+            f"columns, one per “{by_table.construct.name}”: "
+            + ", ".join(f"{g} ({n})" for g, n in m.groups[:8])
+            + (" …" if len(m.groups) > 8 else ""),
+        }
+    )
+
+
+def _outcome(resolved: list[Resolved]) -> Resolved | None:
+    """The construct whose values the checks examine: the mapped outcome or, when the outcome is
+    produced by the researcher's method (prediction error), the first mapped construct it is
+    computed from (the actual story points)."""
+    found = next((r for r in resolved if r.construct.role == "dependent" and r.candidate), None)
+    if found is not None:
+        return found
+    by_name = {r.construct.name.strip().lower(): r for r in resolved}
+    for r in resolved:
+        if r.construct.role == "dependent" and r.construct.source == "produced":
+            for name in r.construct.inputs:
+                source = by_name.get(name.strip().lower())
+                if source is not None and source.candidate is not None:
+                    return source
+    return None
+
+
 def _grouping(
-    parsed: ParsedRQ, local: list[tuple[Resolved, ConstructStatus]], table: TableInfo
+    parsed: ParsedRQ,
+    local: list[tuple[Resolved, ConstructStatus]],
+    table: TableInfo,
+    experiment: bool = False,
 ) -> Resolved | None:
-    """The construct that splits rows into groups, if the question compares groups."""
+    """The construct that splits rows into groups: in an observational comparison the
+    explanatory variable; in an experiment, a construct the records must be split by (per
+    project, per site)."""
     for r, _ in local:
-        if r.construct.role != "independent":
+        if experiment and not r.construct.splits_data:
+            continue
+        if not experiment and r.construct.role != "independent":
             continue
         if r.kind in ("categorical", "boolean"):
             return r
         if r.kind == "numeric" and r.candidate and r.candidate.column:
             col = _column(table, r.candidate.column)
             distinct = (col.profile or {}).get("distinct", 0) if col else 0
-            if parsed.type == "comparative" and 0 < distinct <= MAX_GROUPING_DISTINCT:
+            if (
+                experiment or parsed.type == "comparative"
+            ) and 0 < distinct <= MAX_GROUPING_DISTINCT:
                 return r
     return None
 
@@ -348,4 +458,8 @@ def _confounders(
 
 
 def core_mapped(mapping: Mapping) -> bool:
-    return all(chosen(c) is not None for c in mapping.constructs if c.role in CORE_ROLES)
+    return all(
+        chosen(c) is not None
+        for c in mapping.constructs
+        if c.role in CORE_ROLES and c.source == "data"
+    )

@@ -62,6 +62,9 @@ class Project(TimestampMixin, Base):
     user_id: Mapped[int] = fk("users.id")
     title: Mapped[str] = mapped_column(String(200))
     topic: Mapped[str | None] = mapped_column(Text)
+    # The research brief (api.brief.ResearchBrief): aim, study type, how the data is used,
+    # unit of analysis and definitions. Every AI step that reads a question sees it.
+    brief_json: Mapped[Json | None]
     status: Mapped[str] = mapped_column(String(32), default="new")
     duckdb_path: Mapped[str | None] = mapped_column(String(500))
     # Research questions the data could answer, suggested by the LLM.

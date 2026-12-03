@@ -16,7 +16,7 @@ from api.db.models import Project, Query, ResearchQuestion, RQAssessment
 from api.limits import WithinAIBudget, ai_usage, over_limit_message
 from api.routes.deps import OwnedProject, Queue, Session
 from api.rq import mapper
-from api.rq.schemas import Mapping
+from api.rq.schemas import Mapping, ParsedRQ
 
 router = APIRouter(prefix="/projects/{project_id}/rqs", tags=["research questions"])
 
@@ -33,7 +33,8 @@ class QuestionUpdate(BaseModel):
 
 
 class AssessIn(BaseModel):
-    remap: bool = False  # map the constructs again instead of keeping the current mapping
+    # Read the question and map it again instead of keeping the current parse and mapping.
+    remap: bool = False
 
 
 class QueryOut(BaseModel):
@@ -151,11 +152,22 @@ async def _out(session: Session, rq: ResearchQuestion) -> QuestionOut:
         position=rq.position,
         status=rq.status,
         error=rq.error,
-        parsed=rq.parsed_json,
-        mapping=rq.mapping_json,
+        parsed=_with_defaults(ParsedRQ, rq.parsed_json),
+        mapping=_with_defaults(Mapping, rq.mapping_json),
         assessment=assessment,
         created_at=rq.created_at,
     )
+
+
+def _with_defaults(model: type[BaseModel], value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Stored JSON with fields added since it was saved filled in (design, source), so the web
+    sees one shape. Left as stored if it no longer validates."""
+    if value is None:
+        return None
+    try:
+        return model.model_validate(value).model_dump(mode="json")
+    except ValueError:
+        return value
 
 
 @router.get("")
@@ -256,6 +268,8 @@ async def reassess(
     if (body.remap or rq.parsed_json is None) and await _over_budget(rq, project, session):
         return await _out(session, rq)
     if body.remap:
+        # Read the question again too, so a changed research brief takes effect.
+        rq.parsed_json = None
         rq.mapping_json = None
     await _enqueue(rq, session, queue)
     return await _out(session, rq)

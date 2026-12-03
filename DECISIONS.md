@@ -84,6 +84,35 @@ Notes on the rules:
 - A numeric explanatory column with at most 20 distinct values counts as groups only for comparative questions. Otherwise it is treated as a correlation. The profiler already types low-cardinality integers such as `pclass` as categorical.
 - Each check is a separate small query rather than one large query, so each piece of evidence links to exactly the query that produced it.
 
+### Research context and experiments (rules.v2, prompts v2)
+
+v1 assumed every question is answered by analysing values the data records. Questions such as "does estimation improve when each project keeps its own prediction head instead of federating it?" broke that: the condition compared is something the researcher chooses, and accuracy comes out of running a model on the data. v1 looked for both as columns, called story points a proxy for accuracy, and suggested propensity scores. Three changes fix this:
+
+- **Research brief.** A project can store an aim, a study type, how the data is used (analysed directly, or as input to the researcher's method), a unit of analysis and definitions of terms. Parse, map, explain, suggest and the chat agent all see it with the topic. The insight planner does not: it plans tests between columns, and the topic is enough there.
+- **Design.** The parse labels each question `observational` or `experiment` (the researcher sets the independent variable and uses the data to run the comparison).
+- **How each construct is obtained.** Each construct has a `source`:
+  - `data`: looked up in the dataset, as before;
+  - `design`: set by the researcher, never a column and never a gap;
+  - `produced`: comes out of the researcher's method, computed from its `inputs` (other constructs of the question).
+
+  A produced construct is available when every input is available, followed down the chain (error ← predictions ← issue text), so an indirect relationship is checked rather than trusted. A new role, `input`, covers data the method needs that is neither outcome nor condition (labels, features, the unit records are split by). Inputs are core: a missing input makes the question not answerable.
+
+Rule changes for experiments:
+
+| Rule | Level | Fires when |
+|---|---|---|
+| `set_by_design` | info | A construct is set by the experiment (stated, so the reader sees it was not looked for) |
+| `produced` | info | A construct comes from the method; names what it is computed from |
+| `produced_gap` | fail | Something a produced construct is computed from is not in the data |
+| `no_experiment_data` | fail | An experiment names nothing it needs from the data, or none of it is found. The tables that split the records do not count: some values must be checked |
+| `controlled_comparison` | info | Replaces `causal_claim` for experiments: the researcher sets the condition, so a controlled comparison can support claims about its effect, for this data |
+
+- In an experiment, the groups check uses the construct the records must be split by (`splits_data`: per project, per site), not the explanatory variable, and the outcome checks use the values the produced outcome is computed from (the recorded story points).
+- `low_power` and `confounders` are skipped for experiments: power depends on runs (seeds, folds), not rows, and nothing in the data confounds a condition the researcher sets.
+- **One table per unit.** Data often comes as one table per project with the same columns and no project column. When a construct that splits the records has no column and other tables have exactly the same columns, it is mapped to the tables themselves (match `tables`), and the groups check counts complete rows per table in one `UNION ALL` query. The other checks still run on the first table only, as in v1.
+- Old parses and mappings load unchanged: every new field has the v1 behaviour as its default (`observational`, `data`). "Map again" now re-reads the question too, so a changed brief takes effect.
+- Checked on a real project (19 tables of story points, `gpt-4.1-mini`), this question went from "not answerable: no column for the prediction head" to "partly answerable". It found the chain, the 19 projects as groups and their imbalance, and suggested a paired comparison over projects. It worked without a brief, but less reliably: the brief made the parse list what the experiment needs from the data. One question on one project is a check, not an evaluation.
+
 ## Phase 4: insights
 
 - **Planning.** Analyses come from three sources, in this priority order: research-question mappings (outcome against each explanatory variable, with the question's population filter), then the LLM's ideas (optional, at most 8), then the profile's strongest associations. At most 20 analyses run. Without an LLM, insights still work: the plan comes from rules and statements use templates.

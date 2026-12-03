@@ -96,6 +96,15 @@ export function RQCard({
               {rq.parsed.type}
             </span>
           )}
+          {(rq.parsed?.design === "experiment" ||
+            rq.mapping?.constructs.some((c) => c.source === "design")) && (
+            <span
+              className="badge badge-brand"
+              title="You set the condition compared, and the data is used to run the comparison."
+            >
+              Experiment
+            </span>
+          )}
         </div>
         <h3 className="text-lg leading-snug font-semibold tracking-tight">
           {rq.text}
@@ -134,7 +143,7 @@ export function RQCard({
         <form data-edit action={reassess.bind(null, projectId, rq.id, true)}>
           <button
             disabled={working}
-            title="Ask the AI to map the question to columns again"
+            title="Ask the AI to read the question and map it to columns again, using the current research context"
             className="btn btn-secondary btn-sm"
           >
             Map again
@@ -247,21 +256,48 @@ function MappingSection({
             <tr>
               <th className="py-1 pr-3 font-normal">Concept</th>
               <th className="py-1 pr-3 font-normal">Role</th>
-              <th className="py-1 pr-3 font-normal">Measured by</th>
+              <th className="py-1 pr-3 font-normal">Obtained from</th>
               <th className="py-1 pr-3 font-normal">Match</th>
               <th className="py-1 font-normal">Why</th>
             </tr>
           </thead>
           <tbody>
             {mapping.constructs.map((c) => {
+              const source = c.source ?? "data";
               const cand =
-                c.status === "rejected" ? undefined : c.candidates[0];
+                c.status === "rejected" || source !== "data"
+                  ? undefined
+                  : c.candidates[0];
               return (
                 <tr key={c.name} className="border-line border-t align-top">
-                  <td className="py-1.5 pr-3 font-medium">{c.name}</td>
+                  <td className="py-1.5 pr-3 font-medium">
+                    {c.name}
+                    {c.splits_data && (
+                      <span
+                        className="text-subtle ml-1 font-normal"
+                        title="The records are split by this"
+                      >
+                        · splits the data
+                      </span>
+                    )}
+                  </td>
                   <td className="py-1.5 pr-3">{c.role}</td>
                   <td className="py-1.5 pr-3">
-                    {cand ? (
+                    {source === "design" ? (
+                      <span>Set by the experiment</span>
+                    ) : source === "produced" ? (
+                      <span>
+                        Produced by your method
+                        {c.inputs.length > 0 && (
+                          <span className="text-muted">
+                            {" "}
+                            from {c.inputs.join(", ")}
+                          </span>
+                        )}
+                      </span>
+                    ) : cand?.match === "tables" ? (
+                      <span>Each table (one per {c.name})</span>
+                    ) : cand ? (
                       <code>
                         {cand.expression
                           ? cand.expression
@@ -276,8 +312,16 @@ function MappingSection({
                       <span className="text-subtle ml-1">· confirmed</span>
                     )}
                   </td>
-                  <td className="py-1.5 pr-3">{cand?.match ?? "—"}</td>
-                  <td className="text-muted py-1.5">{cand?.justification}</td>
+                  <td className="py-1.5 pr-3">
+                    {source === "data" ? (cand?.match ?? "—") : "not a column"}
+                  </td>
+                  <td className="text-muted py-1.5">
+                    {source === "design"
+                      ? "You choose it, so the data does not need to record it."
+                      : source === "produced"
+                        ? "Comes out of running your method, so it is not looked up in the data."
+                        : cand?.justification}
+                  </td>
                 </tr>
               );
             })}

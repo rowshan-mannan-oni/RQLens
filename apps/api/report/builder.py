@@ -195,12 +195,21 @@ async def gather(session: AsyncSession, project: Project) -> ReportData:
         for c in ((a.mapped_columns_json if a else None) or rq.mapping_json or {}).get(
             "constructs", []
         ):
-            cand = None if c.get("status") == "rejected" else (c.get("candidates") or [None])[0]
-            measured = (
-                (cand.get("expression") or f"{cand.get('table')}.{cand.get('column')}")
-                if cand
-                else "no column (gap)"
+            source = c.get("source", "data")
+            cand = (
+                None
+                if c.get("status") == "rejected" or source != "data"
+                else (c.get("candidates") or [None])[0]
             )
+            if source == "design":
+                measured = "set by the experiment"
+            elif source == "produced":
+                inputs = ", ".join(c.get("inputs") or [])
+                measured = "produced by the method" + (f" from {inputs}" if inputs else "")
+            elif cand:
+                measured = cand.get("expression") or f"{cand.get('table')}.{cand.get('column')}"
+            else:
+                measured = "no column (gap)"
             mapping.append(
                 (
                     c.get("name", ""),
