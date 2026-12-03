@@ -122,22 +122,7 @@ export function InsightCard({
           title={`Raw p = ${num(insight.p_value, 2)}; adjusted for multiple testing (Benjamini-Hochberg).`}
           mono
         />
-        <Stat
-          label="n"
-          value={
-            r.n == null
-              ? "–"
-              : insight.spec?.table
-                ? `${formatInt(r.n)} (${insight.spec.table})`
-                : formatInt(r.n)
-          }
-          title={
-            insight.spec?.table
-              ? `Rows used from the table ${insight.spec.table}`
-              : undefined
-          }
-          mono
-        />
+        <Stat label="n" value={r.n != null ? formatInt(r.n) : "–"} mono />
       </dl>
 
       {insight.caveats.length > 0 && (
@@ -187,7 +172,7 @@ function Stat({
     <div title={title}>
       <dt className="text-subtle">{label}</dt>
       <dd
-        className={`text-fg mt-0.5 text-sm font-medium break-words ${mono ? "tabular-nums" : ""}`}
+        className={`text-fg mt-0.5 text-sm font-medium ${mono ? "tabular-nums" : ""}`}
       >
         {value}
       </dd>
