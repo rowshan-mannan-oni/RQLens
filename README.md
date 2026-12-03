@@ -24,6 +24,7 @@ RQ Lens is a companion for researchers working with a tabular dataset. Upload yo
 | **Dataset report** | A Markdown or PDF report with an overview, data dictionary, quality warnings, question fit, top insights and limitations. It works as a draft of a paper's data section. |
 | **Sharing and comments** | Share a project by email with viewers (read and comment) or editors (also change data, questions and tables). Comment threads on the project, each research question and each literature-table cell, with resolve. |
 | **Reference libraries** | Import a BibTeX or RIS export from Zotero, Mendeley or EndNote: papers get exact metadata and citation keys, matched by DOI or title, including PDFs uploaded later. Scanned papers are read with OCR. |
+| **AI model per project** | Each project owner chooses the AI provider in the project's **Settings** tab: OpenAI, Anthropic Claude, Google Gemini, Hugging Face, a local Ollama model, or any OpenAI-compatible service. Paste a key, test the connection (it lists the provider's models), and save. Keys are stored encrypted and never shown again. |
 | **Usage and limits** | Every AI call and query is logged. The Usage page shows calls, tokens, cost and latency (average and p95) per project. Per-user limits cover projects, datasets, upload size and monthly AI calls and spend. |
 
 To try it without your own data, click **Try a sample project**. This loads the Palmer penguins data with three research questions, and works without an AI key.
@@ -100,15 +101,16 @@ Set these values in `.env`:
 | `AUTH_SECRET` | Random secret for Auth.js sessions |
 | `API_JWT_SECRET` | Separate random secret shared by the web app and API; add this variable to `.env` because the development example does not include it |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | Google OAuth credentials, or use `AUTH_GITHUB_ID` and `AUTH_GITHUB_SECRET` instead |
-| `LLM_API_KEY` | API key for AI features |
-| `LLM_BASE_URL`, `LLM_MODEL` | Optional provider endpoint and model overrides; defaults are defined in `apps/api/config.py` |
-| `LLM_EMBEDDING_MODEL` | Optional embedding model override; set to an empty value to use word matching only |
+| `LLM_API_KEY` | Optional. API key for the server's default AI model, used by projects without their own AI settings. You can leave it empty and set a model per project instead (see [Choose an AI model](#3-choose-an-ai-model)) |
+| `LLM_BASE_URL`, `LLM_MODEL` | Optional provider endpoint and model for that default; defaults are defined in `apps/api/config.py` |
+| `LLM_EMBEDDING_MODEL` | Optional embedding model for that default; set to an empty value to use word matching only |
+| `LLM_ALLOW_PRIVATE_URLS` | Optional. Whether project AI settings may use local or private addresses such as Ollama. Default: allowed, except when `ENVIRONMENT=production` |
 
 Generate each secret independently with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Register the OAuth callback as `http://localhost:3000/api/auth/callback/google` or `http://localhost:3000/api/auth/callback/github`.
 
-The `LLM_*` values are only the server default. Each project owner can instead pick a provider (OpenAI, Anthropic Claude, Google Gemini, Hugging Face, local Ollama, or any OpenAI-compatible service), model and API key in the project's **Settings** tab, test the connection, and save. Keys are stored encrypted with a key derived from `API_JWT_SECRET`; if you change that secret, owners must enter their keys again. Local and private URLs (such as Ollama) are allowed unless `ENVIRONMENT=production`; set `LLM_ALLOW_PRIVATE_URLS=true` to allow them there.
+You don't need to put an AI key in `.env`: each project can have its own, set in the app (step 3).
 
-Without an AI key, profiling, comparison, combination, template insights and the sample project's mapped question assessments still work. Chat, new question parsing and literature extraction need a working model. The sample project still requires sign-in.
+Without an AI model, profiling, comparison, combination, template insights and the sample project's mapped question assessments still work. Chat, new question parsing and literature extraction need a working model. The sample project still requires sign-in.
 
 ### 2. Start the services
 
@@ -136,6 +138,34 @@ The frontend normally runs on the host because Docker Desktop on Windows does no
 | http://localhost:8000/health/ready | PostgreSQL and Redis readiness |
 
 Check containers with `docker compose ps`. Inspect backend logs with `docker compose logs --tail=100 api worker`. Stop the host frontend with Ctrl+C and stop the containers with `docker compose down`; database volumes and local uploaded data are retained.
+
+### 3. Choose an AI model
+
+Open a project, go to the **Settings** tab, and under **AI model**:
+
+1. Pick a provider.
+2. Paste your API key (not needed for Ollama).
+3. Click **Test connection**. It sends a one-word test message and lists the models your key can use.
+4. Choose a model, optionally an embedding model, and click **Save**.
+
+Chat, research-question checks and suggestions, insights, column descriptions and literature extraction then use that model. **Use the server default** removes the project's settings, and the project falls back to `LLM_*` from `.env`.
+
+| Provider | API key | Where to get a key | Notes |
+|---|---|---|---|
+| OpenAI | Required | [platform.openai.com/api-keys](https://platform.openai.com/api-keys) | Embeddings available (`text-embedding-3-small`) |
+| Anthropic (Claude) | Required | [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) | No embedding model; column search uses word matching |
+| Google Gemini | Required | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | Has a free tier, which often answers "busy" (429); RQ Lens retries |
+| Hugging Face | Required (access token) | [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens) | Uses the Inference Providers router; enter a model ID such as `Qwen/Qwen3-8B` |
+| Ollama (local) | Not needed | — | Free and private. Base URL `http://host.docker.internal:11434/v1` while the API runs in Docker, `http://localhost:11434/v1` when it runs on the host |
+| Other OpenAI-compatible | Usually | The provider's site | Any service with an OpenAI-compatible chat API, such as Groq, OpenRouter, Mistral or LM Studio; enter its base URL |
+
+Who can change it and how keys are kept:
+
+- Only the project **owner** can view or change the AI settings. Editors and viewers see which model is in use, but never the key.
+- Keys are encrypted with a key derived from `API_JWT_SECRET`. The page shows only the last four characters. If you change `API_JWT_SECRET`, saved keys can no longer be read, and owners must enter them again.
+- Changing the provider or base URL without entering a new key removes the saved key, so a key is never sent to a different server than the one it was saved for.
+
+For Ollama, pull a model first (`ollama pull qwen3:8b`). Ollama's default context window (4,096 tokens) is small for the chat agent; set `OLLAMA_CONTEXT_LENGTH=16384` (or `8192` on smaller GPUs) and restart Ollama. Small local models are slower and less reliable with tools than hosted ones.
 
 ### Development checks
 
@@ -215,6 +245,7 @@ The real-model benchmarks (chat accuracy on 120 to 150 questions, planted-issue 
 - **Candidate keys are single columns.** Composite keys are not detected.
 - **Old Excel files.** `.xls` is not read; save it as `.xlsx`. Only the first sheet with data is loaded.
 - **The AI steps depend on the model.** Parsing questions, mapping them to columns, and chat quality vary with the model, and have not yet been benchmarked against a real model.
+- **Costs of project-chosen models are not priced.** The Usage page shows a cost only for models listed in `LLM_PRICES`; other models count as $0, so the monthly spend limit does not cover them (the monthly call limit still does). Check your provider's own billing page.
 - **Sharing has no notifications.** Owners share by email as viewer or editor, but no email is sent; send the project link yourself. Comments do not notify anyone either.
 - **OCR is approximate.** Scanned pages are read with OCR (a few seconds per page, at most 60 pages), which can misread characters; check quotes from OCR'd pages. Equations are skipped, and tables are cited by their caption.
 - **Paper metadata is heuristic** unless you import a BibTeX or RIS file. Title and authors come from the first page's layout; correct them when the parser gets them wrong (they are editable).
