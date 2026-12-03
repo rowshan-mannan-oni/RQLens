@@ -81,9 +81,10 @@ async def run_agent(
     question: str,
     history: Sequence[Message] = (),
     *,
-    limits: Limits = Limits(),  # noqa: B008
+    limits: Limits | None = None,
 ) -> AsyncIterator[Event]:
     """Yield progress events; the last one is {"type": "done", "outcome": Outcome}."""
+    limits = limits or Limits()
     started = time.perf_counter()
     await box.prepare(question)
     messages: list[Message] = [
