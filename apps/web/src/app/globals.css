@@ -111,6 +111,23 @@ code {
   display: none !important;
 }
 
+/* Chat page on wider screens: the window stays still (header, project bar and tabs stay in
+   place) and only the message list scrolls. Each wrapper down to the chat page fills the
+   height left by the one above it. */
+@media (min-width: 48rem) {
+  body:has([data-chat-page]) {
+    height: 100dvh;
+    overflow: hidden;
+  }
+  body:has([data-chat-page])
+    :is([data-shell], [data-shell-main], [data-project-main]) {
+    display: flex;
+    flex: 1 1 0%;
+    flex-direction: column;
+    min-height: 0;
+  }
+}
+
 @layer components {
   .card {
     @apply border-line bg-surface shadow-card rounded-xl border;

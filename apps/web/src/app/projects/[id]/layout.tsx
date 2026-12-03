@@ -66,6 +66,7 @@ export default async function ProjectLayout({
       </div>
       <div
         data-role={project.role}
+        data-project-main
         className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
       >
         {children}

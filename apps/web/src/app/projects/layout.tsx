@@ -9,9 +9,11 @@ export default async function ProjectsLayout({
   const session = await auth();
   if (!session?.user?.email) redirect("/");
   return (
-    <div className="flex min-h-full flex-col">
+    <div data-shell className="flex min-h-full flex-col">
       <AppHeader email={session.user.email} name={session.user.name} />
-      <div className="flex flex-1 flex-col">{children}</div>
+      <div data-shell-main className="flex flex-1 flex-col">
+        {children}
+      </div>
     </div>
   );
 }

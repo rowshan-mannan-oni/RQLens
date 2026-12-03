@@ -38,10 +38,15 @@ export function ChatView({
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const list = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
+    // Wider screens: scroll the message list itself. Narrow screens: the window scrolls.
+    const el = list.current;
+    if (el && getComputedStyle(el).overflowY === "auto")
+      el.scrollTop = el.scrollHeight;
+    else bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending?.steps.length]);
 
   async function ask(question: string) {
@@ -113,7 +118,11 @@ export function ChatView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex flex-col gap-6">
+      {/* On wider screens this list scrolls on its own; the page around it stays still. */}
+      <div
+        ref={list}
+        className="flex flex-col gap-6 md:-mx-5 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-5"
+      >
         {messages.length === 0 && !pending && (
           <div className="flex flex-col items-center gap-4 py-8 text-center">
             <span className="bg-brand-soft text-brand-fg grid h-11 w-11 place-items-center rounded-2xl">

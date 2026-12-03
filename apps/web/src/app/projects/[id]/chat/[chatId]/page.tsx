@@ -35,7 +35,10 @@ export default async function ChatPage(
   const ready = datasets.filter((d) => d.status === "ready");
 
   return (
-    <div className="grid gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
+    <div
+      data-chat-page
+      className="grid gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)]"
+    >
       <aside className="flex flex-col gap-3 text-sm md:sticky md:top-20 md:self-start">
         <form action={createChat.bind(null, project.id)}>
           <button className="btn btn-secondary w-full justify-start">
@@ -65,7 +68,7 @@ export default async function ChatPage(
         </nav>
       </aside>
 
-      <section className="card flex min-w-0 flex-col">
+      <section className="card flex min-w-0 flex-col md:min-h-0">
         <header className="border-line flex items-start justify-between gap-4 border-b px-5 py-4">
           <div className="min-w-0">
             <h2 className="truncate font-semibold tracking-tight">
@@ -99,7 +102,7 @@ export default async function ChatPage(
             <p>The questions and answers in this chat are removed.</p>
           </ConfirmDialog>
         </header>
-        <div className="p-5">
+        <div className="flex min-h-0 flex-1 flex-col p-5">
           <ChatView
             key={detail.chat.id}
             projectId={project.id}
