@@ -15,11 +15,10 @@ from typing import Any
 from arq import Retry
 from sqlalchemy import select
 
-from api.config import get_settings
 from api.db.models import Paper, Passage, Project, ReviewCell, ReviewTable
 from api.db.session import get_sessionmaker
 from api.limits import ai_usage, over_limit_message
-from api.llm.client import LLMClient
+from api.llm.project import project_llm
 from api.review.extract import CellResult, PaperInput, extract
 from api.review.templates import TemplateColumn
 from api.rq.jobs import TRANSIENT
@@ -86,16 +85,14 @@ async def extract_paper(
             paper.venue,
             paper.doi,
         )
-        reason = (
-            "LLM_API_KEY is not set."
-            if not get_settings().llm_api_key
-            else over_limit_message(await ai_usage(session, project.user_id))
-        )
+        client, reason = await project_llm(session, project.id)
+        if reason is None:
+            reason = over_limit_message(await ai_usage(session, project.user_id))
+            client = client if reason is None else None
         await session.commit()
     if not target:
         return "nothing"
 
-    client = LLMClient.from_settings() if reason is None else None
     embed = None
     if client is not None and client.embedding_model:
         llm = client

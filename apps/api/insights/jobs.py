@@ -7,12 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select, update
 
 from api.agent.context import load_associations, load_project_context
-from api.config import get_settings
 from api.db.models import Insight, InsightRun, Project, Query, ResearchQuestion, RQAssessment
 from api.db.session import get_sessionmaker
 from api.insights.pipeline import CONFIG_VERSION, Question, generate
 from api.limits import ai_usage, over_limit_message
-from api.llm.client import LLMClient
+from api.llm.project import project_llm
 from api.routes.query import execute_logged
 from api.rq.schemas import Mapping
 from api.sql.executor import QueryResult
@@ -80,8 +79,7 @@ async def generate_insights(ctx: dict[str, Any], run_id: int) -> str:
     async with get_sessionmaker()() as session:
         project = await session.get(Project, project_id)
         over = over_limit_message(await ai_usage(session, project.user_id)) if project else None
-    use_llm = bool(get_settings().llm_api_key) and over is None
-    client = LLMClient.from_settings() if use_llm else None
+        client = (await project_llm(session, project_id))[0] if over is None else None
     try:
         g = await generate(
             project_ctx, execute, questions=questions, associations=associations, client=client

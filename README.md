@@ -106,6 +106,8 @@ Set these values in `.env`:
 
 Generate each secret independently with `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`. Register the OAuth callback as `http://localhost:3000/api/auth/callback/google` or `http://localhost:3000/api/auth/callback/github`.
 
+The `LLM_*` values are only the server default. Each project owner can instead pick a provider (OpenAI, Anthropic Claude, Google Gemini, Hugging Face, local Ollama, or any OpenAI-compatible service), model and API key in the project's **Settings** tab, test the connection, and save. Keys are stored encrypted with a key derived from `API_JWT_SECRET`; if you change that secret, owners must enter their keys again. Local and private URLs (such as Ollama) are allowed unless `ENVIRONMENT=production`; set `LLM_ALLOW_PRIVATE_URLS=true` to allow them there.
+
 Without an AI key, profiling, comparison, combination, template insights and the sample project's mapped question assessments still work. Chat, new question parsing and literature extraction need a working model. The sample project still requires sign-in.
 
 ### 2. Start the services

@@ -28,7 +28,7 @@ from api.ingest.loader import LoadReport
 from api.ingest.pipeline import run_combine_plan, run_joins, run_load, run_pii, run_profile
 from api.insights.jobs import generate_insights
 from api.limits import ai_usage, over_limit_message
-from api.llm.client import LLMClient
+from api.llm.project import project_llm
 from api.observability import init_error_tracking
 from api.papers.jobs import parse_paper
 from api.profiler.joins import JoinColumn, JoinTable
@@ -257,7 +257,6 @@ async def _assess_waiting_questions(ctx: dict[str, Any], project_id: int) -> Non
 
 async def describe_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
     """Write LLM descriptions for columns that have none from the user or a dictionary."""
-    settings = get_settings()
     async with get_sessionmaker()() as session:
         dataset = await session.get(Dataset, dataset_id)
         if dataset is None:
@@ -265,9 +264,10 @@ async def describe_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
         project = await session.get(Project, dataset.project_id)
         if project is None:
             return "missing"
-        if not settings.llm_api_key:
+        client, no_llm = await project_llm(session, project.id)
+        if client is None:
             dataset.describe_status = "skipped"
-            dataset.describe_error = "LLM_API_KEY is not set"
+            dataset.describe_error = no_llm
             await session.commit()
             return "skipped"
         over = over_limit_message(await ai_usage(session, project.user_id))
@@ -303,7 +303,7 @@ async def describe_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
     try:
         found = (
             await describe(
-                LLMClient.from_settings(),
+                client,
                 filename=filename,
                 project_topic=topic,
                 columns=evidence,

@@ -14,6 +14,7 @@ from api.routes import (
     datasets,
     health,
     insights,
+    llm_settings,
     papers,
     projects,
     query,
@@ -60,3 +61,4 @@ app.include_router(papers.router)
 app.include_router(review.templates_router)
 app.include_router(review.router)
 app.include_router(sharing.router)
+app.include_router(llm_settings.router)

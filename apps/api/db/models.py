@@ -72,6 +72,27 @@ class Project(TimestampMixin, Base):
     share_samples: Mapped[bool] = mapped_column(default=True, server_default="true")
 
 
+class ProjectLLMSettings(TimestampMixin, Base):
+    """The AI provider a project uses instead of the environment's LLM_* settings."""
+
+    __tablename__ = "project_llm_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), unique=True
+    )
+    provider: Mapped[str] = mapped_column(String(32))
+    base_url: Mapped[str] = mapped_column(String(500))
+    model: Mapped[str] = mapped_column(String(200))
+    embedding_model: Mapped[str] = mapped_column(String(200), default="", server_default="")
+    # Fernet token (key derived from API_JWT_SECRET); never returned by the API.
+    api_key_encrypted: Mapped[str | None] = mapped_column(Text)
+    key_hint: Mapped[str | None] = mapped_column(String(16))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class ProjectMember(TimestampMixin, Base):
     """Someone the owner shared the project with. Matched by email when they sign in."""
 

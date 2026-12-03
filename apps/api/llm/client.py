@@ -4,6 +4,7 @@ Works with Gemini, Groq, OpenRouter, Ollama, or OpenAI by changing LLM_BASE_URL 
 Retries on 429, 5xx, and timeouts are handled by the SDK with exponential backoff.
 """
 
+import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -61,9 +62,12 @@ class LLMClient:
         tracer: Tracer = db_tracer,
         http_client: httpx2.AsyncClient | None = None,
         embedding_model: str = "",
+        json_schema: bool = True,
     ) -> None:
         self.model = model
         self.embedding_model = embedding_model
+        # False: the endpoint ignores response_format json_schema; the schema goes in the prompt.
+        self.json_schema = json_schema
         self._prices = prices or {}
         self._tracer = tracer
         self._client = AsyncOpenAI(
@@ -230,11 +234,21 @@ class LLMClient:
 
         Token counts and cost in the result cover all attempts.
         """
-        response_format = {
+        json_schema = schema.model_json_schema()
+        response_format: dict[str, Any] | None = {
             "type": "json_schema",
-            "json_schema": {"name": schema.__name__, "schema": schema.model_json_schema()},
+            "json_schema": {"name": schema.__name__, "schema": json_schema},
         }
         conversation: list[Message] = list(messages)
+        if not self.json_schema:
+            response_format = None
+            conversation.append(
+                {
+                    "role": "user",
+                    "content": "Reply with only a JSON object, no other text, matching this "
+                    f"JSON schema:\n{json.dumps(json_schema)}",
+                }
+            )
         input_tokens = output_tokens = latency_ms = 0
         cost = Decimal(0)
         error = ""

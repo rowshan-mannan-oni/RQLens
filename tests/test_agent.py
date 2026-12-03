@@ -293,6 +293,7 @@ async def test_clarifying_question(db: Path) -> None:
     [
         'final_answer\n{"answer": "There are 666 women.", "kind": "answer", "query_ids": [1]}',
         '```json\n{"answer": "There are 666 women.", "query_ids": [1]}\n```',
+        'There are 666.\n\nfinal_answer\n{"answer": "There are 666 women.", "query_ids": [1]}',
     ],
 )
 async def test_final_answer_written_as_text(db: Path, text: str) -> None:

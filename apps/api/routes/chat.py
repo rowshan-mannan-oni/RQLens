@@ -25,6 +25,7 @@ from api.db.models import Chat, Message, Query
 from api.db.session import get_sessionmaker
 from api.limits import WithinAIBudget
 from api.llm.client import LLMClient
+from api.llm.project import project_llm
 from api.routes.deps import OwnedProject, Queue, Session
 from api.routes.query import execute_logged
 from api.semantic.column_retrieval import ColumnRetriever
@@ -142,6 +143,9 @@ async def ask(
     ctx = await load_project_context(session, project)
     if not ctx.tables:
         raise HTTPException(status.HTTP_409_CONFLICT, "Upload a dataset before asking questions")
+    client, no_llm = await project_llm(session, project.id)
+    if client is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, no_llm)
 
     previous = (
         await session.scalars(
@@ -163,7 +167,7 @@ async def ask(
     await session.commit()
 
     events: asyncio.Queue[Event | None] = asyncio.Queue()
-    task = asyncio.create_task(_answer(ctx, queue, question, history, reply.id, events))
+    task = asyncio.create_task(_answer(ctx, client, queue, question, history, reply.id, events))
     _running.add(task)
     task.add_done_callback(_running.discard)
 
@@ -181,6 +185,7 @@ async def ask(
 
 async def _answer(
     ctx: ProjectContext,
+    client: LLMClient,
     queue: ArqRedis,
     question: str,
     history: list[dict[str, Any]],
@@ -197,7 +202,6 @@ async def _answer(
             except HTTPException as exc:
                 raise ToolError(str(exc.detail)) from exc
 
-        client = LLMClient.from_settings()
         retriever = None
         if client.embedding_model:
 

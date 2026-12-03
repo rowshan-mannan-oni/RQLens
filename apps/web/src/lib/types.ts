@@ -642,3 +642,41 @@ export type ProjectComment = {
   created_at: string;
   edited_at: string | null;
 };
+
+// AI provider settings for a project (apps/api/routes/llm_settings.py).
+
+export type LlmProviderId =
+  "openai" | "anthropic" | "gemini" | "huggingface" | "ollama" | "custom";
+
+export type LlmProvider = {
+  id: LlmProviderId;
+  label: string;
+  base_url: string;
+  model: string;
+  embedding_model: string;
+  needs_key: boolean;
+  fixed_url: boolean;
+  key_url: string;
+};
+
+export type LlmSettings = {
+  source: "project" | "environment";
+  provider: LlmProviderId | null;
+  base_url: string | null;
+  model: string;
+  embedding_model: string;
+  has_key: boolean;
+  key_hint: string | null;
+  configured: boolean;
+  problem: string | null;
+  can_edit: boolean;
+  providers: LlmProvider[];
+};
+
+export type LlmTest = {
+  ok: boolean;
+  error: string | null;
+  latency_ms: number | null;
+  reply: string | null;
+  models: string[];
+};

@@ -16,10 +16,10 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 
 from api.agent.context import load_associations, load_project_context
-from api.config import get_settings
 from api.db.models import Project, Query, ResearchQuestion, RQAssessment
 from api.db.session import get_sessionmaker
 from api.llm.client import LLMClient
+from api.llm.project import project_llm
 from api.routes.query import execute_logged
 from api.rq import writer
 from api.rq.pipeline import CONFIG_VERSION, assess
@@ -71,13 +71,14 @@ async def assess_rq(ctx: dict[str, Any], rq_id: int, version: int) -> str:
         parsed = ParsedRQ.model_validate(rq.parsed_json) if rq.parsed_json else None
         mapping = Mapping.model_validate(rq.mapping_json) if rq.mapping_json else None
         rq.status, rq.error = "running", None
+        client, no_llm = await project_llm(session, project.id)
         await session.commit()
 
     if not project_ctx.tables:
         await _set(rq_id, version, status="failed", error=NO_DATA_ERROR)
         return "failed"
-    if not get_settings().llm_api_key and (parsed is None or mapping is None):
-        await _set(rq_id, version, status="failed", error="LLM_API_KEY is not set.")
+    if client is None and (parsed is None or mapping is None):
+        await _set(rq_id, version, status="failed", error=no_llm)
         return "failed"
 
     redis = ctx["redis"]
@@ -90,9 +91,8 @@ async def assess_rq(ctx: dict[str, Any], rq_id: int, version: int) -> str:
             except HTTPException as exc:
                 return None, QueryResult(sql, [], [], [], 0, False, 0, str(exc.detail))
 
-    # Without a key, questions with a parse and mapping are still measured and decided; the
+    # Without a model, questions with a parse and mapping are still measured and decided; the
     # explanation then lists the rule results.
-    client = LLMClient.from_settings() if get_settings().llm_api_key else None
     try:
         a = await assess(
             client,
@@ -177,6 +177,7 @@ async def suggest_rqs(ctx: dict[str, Any], project_id: int) -> str:
                 .order_by(ResearchQuestion.position)
             )
         )
+        client, no_llm = await project_llm(session, project_id)
 
     async def fail(message: str) -> str:
         async with get_sessionmaker()() as session:
@@ -189,9 +190,8 @@ async def suggest_rqs(ctx: dict[str, Any], project_id: int) -> str:
 
     if not project_ctx.tables:
         return await fail("Upload a dataset first.")
-    if not get_settings().llm_api_key:
-        return await fail("LLM_API_KEY is not set.")
-    client = LLMClient.from_settings()
+    if client is None:
+        return await fail(no_llm or "No AI model is set up.")
     try:
         found = await writer.suggest(
             client, project_ctx, existing, _retriever(client, project_id), project_id

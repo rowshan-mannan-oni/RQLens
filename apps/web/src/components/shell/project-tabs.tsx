@@ -6,6 +6,7 @@ import {
   LayoutGrid,
   Lightbulb,
   MessagesSquare,
+  Settings,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +47,12 @@ export function ProjectTabs({ projectId }: { projectId: number }) {
       label: "Chat",
       icon: MessagesSquare,
       match: new RegExp(`^${base}/chat`),
+    },
+    {
+      href: `${base}/settings`,
+      label: "Settings",
+      icon: Settings,
+      match: new RegExp(`^${base}/settings`),
     },
   ];
   return (

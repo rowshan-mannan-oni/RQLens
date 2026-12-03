@@ -52,6 +52,15 @@ class Settings(BaseSettings):
 
     # Embeddings for column retrieval on wide tables. Empty disables them (word matching only).
     llm_embedding_model: str = "gemini-embedding-001"
+    # Whether project AI settings may point at local or private addresses (such as Ollama).
+    # Unset: allowed except when ENVIRONMENT is production.
+    llm_allow_private_urls: bool | None = None
+
+    @property
+    def allow_private_llm_urls(self) -> bool:
+        if self.llm_allow_private_urls is not None:
+            return self.llm_allow_private_urls
+        return self.environment != "production"
 
 
 @lru_cache

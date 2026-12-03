@@ -296,9 +296,13 @@ def _parse_args(call: ToolCall) -> dict[str, Any] | None:
 _TEXT_FINAL = re.compile(r"^(?:final_answer\s*)?(?:```(?:json)?\s*)?(\{.*\})\s*(?:```)?$", re.S)
 
 
+_TRAILING_FINAL = re.compile(r"\bfinal_answer\s*(?:```(?:json)?\s*)?(\{.*\})\s*(?:```)?\s*$", re.S)
+
+
 def _text_final_answer(text: str) -> dict[str, Any] | None:
-    """Arguments of a final_answer call written as text ('final_answer\\n{"answer": ...}')."""
-    m = _TEXT_FINAL.match(text.strip())
+    """Arguments of a final_answer call written as text ('final_answer\\n{"answer": ...}'),
+    alone or after some prose."""
+    m = _TEXT_FINAL.match(text.strip()) or _TRAILING_FINAL.search(text.strip())
     if m is None:
         return None
     try:
