@@ -3,12 +3,13 @@ import shutil
 from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import LockError
 from sqlalchemy import select
 
 from api import samples
 from api.auth import CurrentUser
+from api.brief import ResearchBrief, parse_brief
 from api.db.models import Dataset, Project, ProjectMember, ResearchQuestion, User
 from api.limits import enforce_project_limit
 from api.routes.deps import (
@@ -36,16 +37,25 @@ class ProjectOut(BaseModel):
     id: int
     title: str
     topic: str | None
+    # Read from Project.brief_json; null when no brief is set.
+    brief: ResearchBrief | None = Field(default=None, validation_alias="brief_json")
     status: str
     share_samples: bool
     created_at: datetime
     role: str = "owner"  # owner | editor | viewer, for the signed-in user
     owner: str | None = None  # owner's name or email, on shared projects
 
+    @field_validator("brief", mode="before")
+    @classmethod
+    def _brief(cls, value: object) -> ResearchBrief | None:
+        return value if isinstance(value, ResearchBrief) else parse_brief(value)
+
 
 class ProjectUpdate(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     topic: str | None = Field(default=None, max_length=5000)
+    # Replaces the whole brief; null or an empty brief removes it.
+    brief: ResearchBrief | None = None
     share_samples: bool | None = None
 
 
@@ -133,6 +143,10 @@ async def update_project(
     body: ProjectUpdate, project: OwnedProject, session: Session
 ) -> ProjectOut:
     for field, value in body.model_dump(exclude_unset=True).items():
+        if field == "brief":
+            brief = body.brief
+            project.brief_json = None if brief is None or brief.is_empty() else brief.model_dump()
+            continue
         if value is None and field != "topic":
             continue
         setattr(project, field, value.strip() if isinstance(value, str) else value)

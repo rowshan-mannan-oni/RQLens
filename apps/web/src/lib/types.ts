@@ -4,11 +4,26 @@ export type Project = {
   id: number;
   title: string;
   topic: string | null;
+  brief: ResearchBrief | null;
   status: string;
   share_samples: boolean;
   created_at: string;
   role: "owner" | "editor" | "viewer";
   owner: string | null;
+};
+
+// What the researcher is trying to do (apps/api/brief.py). Every AI step that reads a research
+// question, and the chat, sees it.
+export type StudyType =
+  "data_analysis" | "experiment" | "method_evaluation" | "mixed";
+export type DataRole = "analysed" | "benchmark" | "both";
+
+export type ResearchBrief = {
+  aim: string;
+  study_type: StudyType | null;
+  data_role: DataRole | null;
+  unit_of_analysis: string;
+  definitions: { term: string; meaning: string }[];
 };
 
 export type DatasetStatus =
@@ -289,8 +304,11 @@ export type ChatEvent =
 
 export type Verdict = "answerable" | "partial" | "not_answerable";
 export type RuleLevel = "fail" | "warn" | "info" | "pass";
-export type Role = "dependent" | "independent" | "covariate";
-export type MatchType = "direct" | "proxy" | "derivable";
+export type Role = "dependent" | "independent" | "covariate" | "input";
+/** How a concept is obtained: from the data, set by the design, or produced by the method. */
+export type ConstructSource = "data" | "design" | "produced";
+/** tables: one table per unit (per project) with the same columns; each table is a group. */
+export type MatchType = "direct" | "proxy" | "derivable" | "tables";
 
 export type Candidate = {
   table: string;
@@ -304,6 +322,9 @@ export type Candidate = {
 export type MappedConstruct = {
   name: string;
   role: Role;
+  source: ConstructSource;
+  inputs: string[];
+  splits_data: boolean;
   candidates: Candidate[];
   status: "proposed" | "confirmed" | "rejected";
 };
@@ -320,8 +341,16 @@ export type RQMapping = {
 export type RQParsed = {
   type:
     "descriptive" | "comparative" | "correlational" | "predictive" | "causal";
+  design: "observational" | "experiment";
   population: string;
-  constructs: { name: string; role: Role; description: string }[];
+  constructs: {
+    name: string;
+    role: Role;
+    description: string;
+    source: ConstructSource;
+    inputs: string[];
+    splits_data: boolean;
+  }[];
   comparison: string | null;
   time_scope: string | null;
 };

@@ -1,5 +1,9 @@
 """Verdict rules for research-question fit. Pure functions; see DECISIONS.md for the table.
 
+Constructs come from the data, from the researcher's design (the conditions an experiment
+compares), or from running the researcher's method (prediction error). Only data constructs are
+looked up; a produced construct is available when every construct it is computed from is.
+
 The verdict is the worst level among the rules that fire: any fail gives not_answerable,
 otherwise any warn gives partial, otherwise answerable. Messages quote the measured numbers so
 the explanation written from them passes the grounding check.
@@ -10,7 +14,7 @@ from dataclasses import dataclass, field
 
 from api.rq.schemas import CORE_ROLES, RQType, RuleResult, Verdict
 
-RULES_VERSION = "rules.v1"
+RULES_VERSION = "rules.v2"
 
 MIN_COMPLETE = 10
 SMALL_SAMPLE = 30
@@ -36,17 +40,21 @@ class ConstructStatus:
     table: str | None = None
     query_id: int | None = None
     missing_share: float | None = None  # in scope
+    source: str = "data"  # data | design | produced
+    inputs: list[str] = field(default_factory=list)  # for produced constructs
 
 
 @dataclass
 class Measurements:
     rq_type: RQType
     constructs: list[ConstructStatus]
+    design: str = "observational"  # observational | experiment
     total_rows: int | None = None
     rows_in_scope: int | None = None
     complete_cases: int | None = None
     needs_groups: bool = False
     groups: list[tuple[str, int]] | None = None  # complete rows per group, largest first
+    group_by: str | None = None  # the construct that splits the rows
     constant_groups: list[str] = field(default_factory=list)  # groups whose outcome never varies
     correlational: bool = False  # numeric explanatory variable
     outcome_distinct: int | None = None
@@ -92,7 +100,19 @@ def apply_rules(m: Measurements) -> list[RuleResult]:
         )
 
     # Mapping
+    experiment = m.design == "experiment"
+    by_name = {c.name.strip().lower(): c for c in m.constructs}
     for c in m.constructs:
+        if c.source == "design":
+            fire(
+                "set_by_design",
+                "info",
+                f"“{c.name}” is set by the experiment, so it is not looked for in the data.",
+            )
+            continue
+        if c.source == "produced":
+            fire(*_produced(c, by_name))
+            continue
         if c.match is None:
             if c.role in CORE_ROLES:
                 fire("core_gap", "fail", f"No column in the data measures “{c.name}” ({c.role}).")
@@ -100,6 +120,21 @@ def apply_rules(m: Measurements) -> list[RuleResult]:
                 fire("covariate_gap", "warn", f"No column measures the covariate “{c.name}”.")
         elif c.match == "proxy" and c.role in CORE_ROLES:
             fire("proxy_only", "warn", f"“{c.name}” is measured only through a proxy column.")
+    # Values the experiment needs from the data; the tables that split the records do not count.
+    values = [c for c in m.constructs if c.source == "data" and c.match != "tables"]
+    if experiment and not values:
+        fire(
+            "no_experiment_data",
+            "fail",
+            "The question names nothing the experiment needs from the data (such as the values "
+            "it predicts), so the data could not be checked. Map again, or edit the mapping.",
+        )
+    elif experiment and not any(c.match for c in values):
+        fire(
+            "no_experiment_data",
+            "fail",
+            "None of the data the experiment needs was found in the dataset.",
+        )
     tables = {c.table for c in m.constructs if c.table}
     if len(tables) > 1:
         fire(
@@ -171,11 +206,16 @@ def apply_rules(m: Measurements) -> list[RuleResult]:
     usable_groups = [(g, k) for g, k in (m.groups or []) if k >= MIN_GROUP_ROWS]
     if m.needs_groups and m.groups is not None and n:
         if len(usable_groups) < 2:
+            need = (
+                f"splitting the records by “{m.group_by}” needs at least 2"
+                if experiment and m.group_by
+                else "a comparison needs 2"
+            )
             fire(
                 "too_few_groups",
                 "fail",
                 f"Only {len(usable_groups)} group(s) have at least {MIN_GROUP_ROWS} complete "
-                "rows; a comparison needs 2.",
+                f"rows; {need}.",
                 "groups",
                 groups=len(usable_groups),
             )
@@ -228,14 +268,23 @@ def apply_rules(m: Measurements) -> list[RuleResult]:
                 coverage=m.time_coverage,
             )
 
-    # Power (only when the basics hold)
-    if not any(r.level == "fail" for r in out) and n:
+    # Power (only when the basics hold). An experiment's power depends on its runs (seeds,
+    # folds), not on rows, so it is not estimated here.
+    if not experiment and not any(r.level == "fail" for r in out) and n:
         power = _power(m, usable_groups, n)
         if power is not None:
             fire(*power)
 
     # Causal wording
-    if m.rq_type == "causal":
+    designed = [c.name for c in m.constructs if c.source == "design"]
+    if experiment and designed:
+        fire(
+            "controlled_comparison",
+            "info",
+            f"The researcher sets “{designed[0]}”, so a controlled comparison on this data can "
+            "support claims about its effect, for this data.",
+        )
+    elif m.rq_type == "causal":
         fire(
             "causal_claim",
             "warn",
@@ -248,6 +297,44 @@ def apply_rules(m: Measurements) -> list[RuleResult]:
             f"Possible confounders (associated with both variables): {', '.join(m.confounders)}.",
         )
     return out
+
+
+def _produced(c: ConstructStatus, by_name: dict[str, ConstructStatus]) -> tuple[str, str, str]:
+    """A produced construct is available when every construct it is computed from is."""
+    inputs = [by_name[i.strip().lower()] for i in c.inputs if i.strip().lower() in by_name]
+    if not inputs:
+        return (
+            "produced",
+            "info",
+            f"“{c.name}” comes from running your method, so it is not looked for in the data.",
+        )
+    missing = [i.name for i in inputs if not _available(i, by_name, {c.name})]
+    names = ", ".join(f"“{i.name}”" for i in inputs)
+    if missing:
+        gaps = ", ".join(f"“{name}”" for name in missing)
+        return (
+            "produced_gap",
+            "fail",
+            f"“{c.name}” comes from running your method on {names}, but {gaps} is not in the data.",
+        )
+    return (
+        "produced",
+        "info",
+        f"“{c.name}” is not a column: it comes from running your method on {names}.",
+    )
+
+
+def _available(c: ConstructStatus, by_name: dict[str, ConstructStatus], seen: set[str]) -> bool:
+    """Whether a construct can be obtained: found in the data, set by the design, or produced
+    from constructs that can be obtained (cycles count as unavailable)."""
+    if c.source == "design":
+        return True
+    if c.source == "data":
+        return c.match is not None
+    if c.name in seen:
+        return False
+    inputs = [by_name[i.strip().lower()] for i in c.inputs if i.strip().lower() in by_name]
+    return all(_available(i, by_name, seen | {c.name}) for i in inputs)
 
 
 def _power(

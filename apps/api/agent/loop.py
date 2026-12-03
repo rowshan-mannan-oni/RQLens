@@ -67,7 +67,7 @@ def system_prompt(box: ToolBox) -> str:
             ensure_ascii=False,
         )
         schema += "\n(The schema is large; call get_schema with a table name or search_columns.)"
-    project = {"research_topic": box.ctx.topic} if box.ctx.topic else {}
+    project = box.ctx.research_context()
     return PROMPT.replace(
         "{project}",
         (json.dumps(project, ensure_ascii=False) + "\n\n" if project else "")

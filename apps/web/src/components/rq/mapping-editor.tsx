@@ -12,8 +12,11 @@ import type {
 } from "@/lib/types";
 
 const GAP = "gap";
+const DESIGN = "src:design";
+const PRODUCED = "src:produced";
 
-/** Choose a column (or "no column fits") for each construct, then re-assess. */
+/** Choose a column, "no column fits", or "not a column" (set by the experiment, or produced by
+ *  the researcher's method) for each construct, then re-assess. */
 export function MappingEditor({
   mapping,
   columns,
@@ -99,25 +102,35 @@ export function MappingEditor({
                   </option>
                 ))}
               </optgroup>
+              <optgroup label="Not a column">
+                <option value={DESIGN}>
+                  Set by the experiment (I choose it)
+                </option>
+                <option value={PRODUCED}>
+                  Produced by my method (for example its error)
+                </option>
+              </optgroup>
               <option value={GAP}>No column measures this (gap)</option>
             </select>
-            {choice[i] !== GAP && !isExpression(c, choice[i]) && (
-              <select
-                aria-label={`Match type for ${c.name}`}
-                value={match[i]}
-                onChange={(e) =>
-                  setMatch(
-                    match.map((v, j) =>
-                      j === i ? (e.target.value as MatchType) : v,
-                    ),
-                  )
-                }
-                className="border-line-strong bg-surface rounded-md border px-2 py-1"
-              >
-                <option value="direct">direct</option>
-                <option value="proxy">proxy</option>
-              </select>
-            )}
+            {choice[i] !== GAP &&
+              !choice[i].startsWith("src:") &&
+              !isExpression(c, choice[i]) && (
+                <select
+                  aria-label={`Match type for ${c.name}`}
+                  value={match[i]}
+                  onChange={(e) =>
+                    setMatch(
+                      match.map((v, j) =>
+                        j === i ? (e.target.value as MatchType) : v,
+                      ),
+                    )
+                  }
+                  className="border-line-strong bg-surface rounded-md border px-2 py-1"
+                >
+                  <option value="direct">direct</option>
+                  <option value="proxy">proxy</option>
+                </select>
+              )}
           </div>
         </fieldset>
       ))}
@@ -157,6 +170,8 @@ export function MappingEditor({
 }
 
 function initialChoice(c: MappedConstruct): string {
+  if (c.source === "design") return DESIGN;
+  if (c.source === "produced") return PRODUCED;
   if (c.status === "rejected" || c.candidates.length === 0) return GAP;
   return "cand:0";
 }
@@ -164,11 +179,13 @@ function initialChoice(c: MappedConstruct): string {
 function isExpression(c: MappedConstruct, value: string): boolean {
   return (
     value.startsWith("cand:") &&
-    !!c.candidates[Number(value.slice(5))]?.expression
+    (!!c.candidates[Number(value.slice(5))]?.expression ||
+      c.candidates[Number(value.slice(5))]?.match === "tables")
   );
 }
 
 function describe(c: Candidate): string {
+  if (c.match === "tables") return "each table is one group";
   return c.expression
     ? `${c.table}: ${c.expression}`
     : `${c.table}.${c.column}`;
@@ -179,17 +196,30 @@ function applyChoice(
   value: string,
   match: MatchType,
 ): MappedConstruct {
-  if (value === GAP) return { ...c, status: "rejected" };
+  if (value === DESIGN)
+    return { ...c, source: "design", inputs: [], status: "confirmed" };
+  if (value === PRODUCED)
+    return { ...c, source: "produced", status: "confirmed" };
+  if (value === GAP) return { ...c, source: "data", status: "rejected" };
   if (value.startsWith("cand:")) {
     const k = Number(value.slice(5));
     const original = c.candidates[k];
     // An expression is always a derived value; only plain columns can be direct or proxy.
     const picked = {
       ...original,
-      match: original.expression ? "derivable" : match,
+      match: original.expression
+        ? "derivable"
+        : original.match === "tables"
+          ? "tables"
+          : match,
     } as Candidate;
     const rest = c.candidates.filter((_, j) => j !== k);
-    return { ...c, status: "confirmed", candidates: [picked, ...rest] };
+    return {
+      ...c,
+      source: "data",
+      status: "confirmed",
+      candidates: [picked, ...rest],
+    };
   }
   const [table, ...columnParts] = value.slice(4).split(".");
   const candidate: Candidate = {
@@ -202,6 +232,7 @@ function applyChoice(
   };
   return {
     ...c,
+    source: "data",
     status: "confirmed",
     candidates: [candidate, ...c.candidates].slice(0, 3),
   };

@@ -9,13 +9,19 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 RQType = Literal["descriptive", "comparative", "correlational", "predictive", "causal"]
-Role = Literal["dependent", "independent", "covariate"]
-Match = Literal["direct", "proxy", "derivable"]
+Design = Literal["observational", "experiment"]
+Role = Literal["dependent", "independent", "covariate", "input"]
+# How a construct is obtained: looked up in the data, set by the researcher's design, or
+# produced by running the researcher's method on other constructs.
+Source = Literal["data", "design", "produced"]
+# tables: the records are split into tables with the same columns (one per project), and the
+# construct is what splits them, so each table is one group.
+Match = Literal["direct", "proxy", "derivable", "tables"]
 Kind = Literal["numeric", "categorical", "datetime", "boolean", "text"]
 Level = Literal["fail", "warn", "info", "pass"]
 Verdict = Literal["answerable", "partial", "not_answerable"]
 
-CORE_ROLES = ("dependent", "independent")
+CORE_ROLES = ("dependent", "independent", "input")
 
 
 # ---- step 1: parse ----------------------------------------------------------------------
@@ -25,15 +31,42 @@ class Construct(BaseModel):
     name: str = Field(max_length=200, description="Short name, e.g. 'bug-fix time'.")
     role: Role = Field(
         description="dependent: the outcome, or what is described. independent: the "
-        "explanatory or grouping variable. covariate: a control or context variable."
+        "explanatory or grouping variable, or the condition compared. covariate: a control or "
+        "context variable. input: data an experiment's method needs (labels, features, the "
+        "grouping of records), when it is not itself an outcome or condition."
     )
     description: str = Field(default="", max_length=400)
+    source: Source = Field(
+        default="data",
+        description="data: measured in the dataset, or computable from its columns. design: "
+        "set by the researcher (a method, model configuration or treatment they choose), so "
+        "not a column. produced: comes out of running the researcher's method (for example "
+        "prediction error), so not a column; list what it is computed from in `inputs`.",
+    )
+    inputs: list[str] = Field(
+        default_factory=list,
+        max_length=6,
+        description="For produced constructs: names of the other constructs it is computed "
+        "from. Empty otherwise.",
+    )
+    splits_data: bool = Field(
+        default=False,
+        description="True when the question needs the records split by this construct (for "
+        "example per project, or per site in federated learning).",
+    )
 
 
 class ParsedRQ(BaseModel):
     type: RQType
+    design: Design = Field(
+        default="observational",
+        description="experiment: the researcher sets the independent variable (compares "
+        "methods, models, configurations or treatments) and uses the data to run that "
+        "comparison. observational: the answer comes from analysing values already in the "
+        "data.",
+    )
     population: str = Field(default="", max_length=400, description="Who or what is studied.")
-    constructs: list[Construct] = Field(min_length=1, max_length=8)
+    constructs: list[Construct] = Field(min_length=1, max_length=10)
     comparison: str | None = Field(
         default=None, max_length=400, description="Groups or conditions compared, if any."
     )
@@ -61,6 +94,10 @@ class Candidate(BaseModel):
 class MappedConstruct(BaseModel):
     name: str
     role: Role
+    # Copied from the parse; the researcher may correct it. Only `data` constructs are mapped.
+    source: Source = "data"
+    inputs: list[str] = Field(default_factory=list, max_length=6)
+    splits_data: bool = False
     candidates: list[Candidate] = Field(
         default_factory=list, description="Best first. Empty when nothing in the data fits."
     )

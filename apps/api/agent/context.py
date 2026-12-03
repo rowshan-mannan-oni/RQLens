@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.agent.tools import ColumnInfo, ProjectContext, TableInfo
+from api.brief import parse_brief
 from api.db.models import Dataset, DatasetColumn, Project, TableProfile, TableRelationship
 
 
@@ -52,6 +53,7 @@ async def load_project_context(session: AsyncSession, project: Project) -> Proje
     return ProjectContext(
         project_id=project.id,
         topic=project.topic,
+        brief=parse_brief(project.brief_json),
         share_samples=project.share_samples,
         tables=[
             TableInfo(d.table_name, d.original_filename, d.row_count, columns.get(d.id, []))

@@ -496,3 +496,304 @@ async def test_pipeline_keeps_the_verdict_when_explaining_fails(project: Any) ->
     )
     assert a.verdict == "answerable"
     assert a.explained_by == "rules" and a.writeup.explanation.startswith("The data looks able")
+
+
+# ---- experiments: constructs set by the design or produced by the method -----------------
+
+
+def experiment(**overrides: Any) -> Measurements:
+    """Per-project versus shared prediction head, scored by the error of story-point estimates."""
+    m = Measurements(
+        rq_type="causal",
+        design="experiment",
+        constructs=[
+            ConstructStatus(
+                "estimation error",
+                "dependent",
+                None,
+                source="produced",
+                inputs=["story points", "issue text"],
+            ),
+            ConstructStatus("prediction head", "independent", None, source="design"),
+            ConstructStatus("story points", "input", "direct", "t"),
+            ConstructStatus("issue text", "input", "direct", "t"),
+            ConstructStatus("project", "input", "direct", "t"),
+        ],
+        total_rows=2000,
+        rows_in_scope=2000,
+        complete_cases=2000,
+        needs_groups=True,
+        groups=[("mesos", 1200), ("usergrid", 800)],
+        group_by="project",
+        outcome_distinct=12,
+        outcome_top_share=0.3,
+    )
+    for k, v in overrides.items():
+        setattr(m, k, v)
+    return m
+
+
+def test_experiment_constructs_are_not_gaps() -> None:
+    rules = fired(experiment())
+    # The condition and the produced outcome are explained, not reported missing, and an
+    # experiment is not warned about causal claims from observational data.
+    assert rules == {"set_by_design": "info", "produced": "info", "controlled_comparison": "info"}
+    assert decide(apply_rules(experiment())) == "answerable"
+    messages = " ".join(r.message for r in apply_rules(experiment()))
+    assert "running your method on “story points”, “issue text”" in messages
+
+
+def test_produced_construct_needs_its_inputs() -> None:
+    m = experiment()
+    m.constructs[3] = ConstructStatus("issue text", "input", None, source="data")
+    rules = fired(m)
+    assert rules["produced_gap"] == "fail" and rules["core_gap"] == "fail"
+    produced = next(r for r in apply_rules(m) if r.rule == "produced_gap")
+    assert "“issue text” is not in the data" in produced.message
+
+
+def test_produced_from_produced_is_followed_down_the_chain() -> None:
+    m = experiment()
+    m.constructs[0].inputs = ["predictions", "story points"]
+    m.constructs.append(
+        ConstructStatus("predictions", "input", None, source="produced", inputs=["issue text"])
+    )
+    assert "produced_gap" not in fired(m)
+    m.constructs[3] = ConstructStatus("issue text", "input", None)  # the chain breaks here
+    assert fired(m)["produced_gap"] == "fail"
+
+
+def test_experiment_with_nothing_from_the_data() -> None:
+    m = experiment(
+        constructs=[
+            ConstructStatus("estimation error", "dependent", None, source="produced"),
+            ConstructStatus("prediction head", "independent", None, source="design"),
+        ],
+        needs_groups=False,
+        groups=None,
+    )
+    assert fired(m)["no_experiment_data"] == "fail"
+
+
+def test_experiment_needs_records_split_into_units() -> None:
+    m = experiment(groups=[("mesos", 2000)])
+    rule = next(r for r in apply_rules(m) if r.rule == "too_few_groups")
+    assert rule.level == "fail" and "splitting the records by “project”" in rule.message
+
+
+def test_experiment_skips_row_based_power() -> None:
+    assert "low_power" not in fired(experiment(groups=[("a", 1900), ("b", 12), ("c", 12)]))
+
+
+async def test_experiment_on_penguins_splits_by_island(project: Any) -> None:
+    """Does a separate model per island predict body mass better than one shared model?"""
+    parsed = ParsedRQ(
+        type="comparative",
+        design="experiment",
+        constructs=[
+            {
+                "name": "prediction error",
+                "role": "dependent",
+                "source": "produced",
+                "inputs": ["body mass", "flipper length"],
+            },
+            {"name": "model per island", "role": "independent", "source": "design"},
+            {"name": "body mass", "role": "input"},
+            {"name": "flipper length", "role": "input"},
+            {"name": "island", "role": "input", "splits_data": True},
+        ],
+    )
+    mapping = mapper.align(
+        Mapping(
+            constructs=[
+                mc("prediction error", "dependent", "penguins", "body_mass_g"),  # ignored
+                mc("model per island", "independent", "penguins", None),
+                mc("body mass", "input", "penguins", "body_mass_g"),
+                mc("flipper length", "input", "penguins", "flipper_length_mm"),
+                mc("island", "input", "penguins", "island"),
+            ]
+        ),
+        parsed,
+    )
+    # Produced and design constructs are never columns, whatever the model proposed.
+    assert mapping.constructs[0].candidates == [] and mapping.constructs[0].source == "produced"
+    report, rules, verdict = await run_case(project, parsed, mapping)
+    m = report.measurements
+    assert m.design == "experiment" and m.group_by == "island"
+    assert m.groups == [("Biscoe", 167), ("Dream", 124), ("Torgersen", 51)]
+    # The outcome checks use the measured values the error is computed from: body mass.
+    assert m.outcome_distinct is not None and m.outcome_distinct > 50
+    assert m.confounders == []
+    assert "causal_claim" not in rules and "produced" in rules
+    # 342 complete rows; the smallest island has 51, a third of the largest: nothing limits it.
+    assert rules == {"set_by_design", "produced", "controlled_comparison"}
+    assert verdict == "answerable"
+
+    torgersen = mapping.model_copy(update={"population_filter": "island = 'Torgersen'"})
+    _, rules, verdict = await run_case(project, parsed, torgersen)
+    assert "too_few_groups" in rules and verdict == "not_answerable"
+
+
+def test_validate_keeps_only_inputs_of_the_same_question(project: Any) -> None:
+    _, ctx = project
+    mapping = Mapping(
+        constructs=[
+            MappedConstruct(
+                name="error",
+                role="dependent",
+                source="produced",
+                inputs=["mass", "something else", "error"],
+            ),
+            mc("mass", "input", "penguins", "body_mass_g"),
+        ]
+    )
+    fixed, problems = mapper.validate(ctx, mapping)
+    assert problems == [] and fixed.constructs[0].inputs == ["mass"]
+
+
+async def test_pipeline_sends_the_research_context(project: Any) -> None:
+    from api.brief import Definition, ResearchBrief
+
+    db, ctx = project
+    ctx = ProjectContext(
+        project_id=ctx.project_id,
+        topic="Penguin morphology",
+        share_samples=ctx.share_samples,
+        tables=ctx.tables,
+        brief=ResearchBrief(
+            aim="Compare models that predict body mass.",
+            study_type="method_evaluation",
+            data_role="benchmark",
+            definitions=[Definition(term="error", meaning="mean absolute error in grams")],
+        ),
+    )
+    explain = {"explanation": "Answerable.", "suggested_method": "x", "threats": []}
+    client, requests = scripted_client([PARSE, MAP, explain])
+    await assess(client, ctx, "Does flipper length differ between species?", executor(db, ctx))
+    for request in requests:  # parse, map and explain all see it
+        content = request["messages"][1]["content"]
+        assert content.startswith("<research_context>")
+        assert "mean absolute error in grams" in content and "training and test data" in content
+
+
+def per_project_tables(tmp: Path) -> tuple[Path, ProjectContext]:
+    """Story points stored as one table per project, with the same columns in each."""
+    from api.agent.tools import ColumnInfo, TableInfo
+    from api.ingest.pipeline import run_load, run_profile
+
+    db = tmp / "projects.duckdb"
+    tables = []
+    for name, rows in (("mesos", 40), ("usergrid", 25), ("tiny", 3)):
+        csv = tmp / f"{name}.csv"
+        lines = ["title,story_points"] + [f"issue {i},{1 + i % 5}" for i in range(rows)]
+        csv.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        report = run_load(db, csv, name)
+        profile = run_profile(db, report)
+        columns = [
+            ColumnInfo(
+                name=r.column.name,
+                label=r.column.original_name,
+                physical_type=r.column.physical_type,
+                semantic_type=r.profile["semantic_type"],
+                description=None,
+                description_source=None,
+                confidence=None,
+                is_pii=False,
+                profile=r.profile,
+            )
+            for r in profile.columns
+        ]
+        tables.append(TableInfo(report.table_name, csv.name, report.row_count, columns))
+    return db, ProjectContext(project_id=0, topic=None, share_samples=False, tables=tables)
+
+
+async def test_one_table_per_project_gives_the_groups(tmp_path: Path) -> None:
+    db, ctx = per_project_tables(tmp_path)
+    parsed = ParsedRQ(
+        type="causal",
+        design="experiment",
+        constructs=[
+            {
+                "name": "estimation error",
+                "role": "dependent",
+                "source": "produced",
+                "inputs": ["story points", "issue text"],
+            },
+            {"name": "prediction head", "role": "independent", "source": "design"},
+            {"name": "story points", "role": "input"},
+            {"name": "issue text", "role": "input"},
+            {"name": "project", "role": "input", "splits_data": True},
+        ],
+    )
+    proposed = Mapping(
+        constructs=[
+            MappedConstruct(name="estimation error", role="dependent"),
+            MappedConstruct(name="prediction head", role="independent"),
+            mc("story points", "input", "mesos", "story_points"),
+            mc("issue text", "input", "mesos", "title"),
+            MappedConstruct(name="project", role="input"),  # no column says which project
+        ]
+    )
+    mapping, problems = mapper.validate(ctx, mapper.align(proposed, parsed))
+    mapping = mapper.split_by_tables(ctx, mapping)
+    assert problems == []
+    (split,) = mapping.constructs[4].candidates
+    assert split.match == "tables" and "3 tables with the same columns" in split.justification
+
+    report = await measure(ctx, parsed, mapping, executor(db, ctx))
+    assert report.errors == []
+    m = report.measurements
+    assert m.group_by == "project"
+    assert m.groups == [("mesos", 40), ("usergrid", 25), ("tiny", 3)]
+    rules = {r.rule: r.level for r in apply_rules(m)}
+    assert "core_gap" not in rules  # the project is the table, not a missing column
+    # tiny has too few rows to count, which leaves 2 usable projects, unbalanced 40 to 25: fine.
+    assert decide(apply_rules(m)) == "answerable", rules
+
+    # The validated mapping, as the researcher would save it, keeps the tables match.
+    again, problems = mapper.validate(ctx, mapping)
+    assert problems == [] and again.constructs[4].candidates[0].match == "tables"
+
+
+def test_experiment_must_check_values_not_only_the_split() -> None:
+    m = experiment(
+        constructs=[
+            ConstructStatus("estimation error", "dependent", None, source="produced"),
+            ConstructStatus("prediction head", "independent", None, source="design"),
+            ConstructStatus("project", "input", "tables", "t"),
+        ]
+    )
+    rule = next(r for r in apply_rules(m) if r.rule == "no_experiment_data")
+    assert rule.level == "fail" and "names nothing the experiment needs" in rule.message
+
+
+def test_the_condition_is_never_an_input(project: Any) -> None:
+    _, ctx = project
+    mapping = Mapping(
+        constructs=[
+            MappedConstruct(
+                name="error", role="dependent", source="produced", inputs=["head", "mass"]
+            ),
+            MappedConstruct(name="head", role="independent", source="design"),
+            mc("mass", "input", "penguins", "body_mass_g"),
+        ]
+    )
+    fixed, _ = mapper.validate(ctx, mapping)
+    assert fixed.constructs[0].inputs == ["mass"]
+
+
+def test_a_tables_match_needs_tables_with_the_same_columns(project: Any) -> None:
+    _, ctx = project
+    mapping = Mapping(
+        constructs=[
+            MappedConstruct(
+                name="island",
+                role="input",
+                splits_data=True,
+                candidates=[Candidate(table="penguins", match="tables")],
+            )
+        ]
+    )
+    fixed, problems = mapper.validate(ctx, mapping)
+    assert fixed.constructs[0].candidates == []
+    assert problems == ["island: no other table has the same columns as penguins"]

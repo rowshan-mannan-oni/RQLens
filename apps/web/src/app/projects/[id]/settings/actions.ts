@@ -4,9 +4,16 @@ import { revalidatePath } from "next/cache";
 
 import { auth } from "@/auth";
 import { ApiError, apiFetch } from "@/lib/api";
-import type { LlmProviderId, LlmSettings, LlmTest } from "@/lib/types";
+import type {
+  LlmProviderId,
+  LlmSettings,
+  LlmTest,
+  Project,
+  ResearchBrief,
+} from "@/lib/types";
 
-// The API checks that the signed-in user owns the project before reading or changing these.
+// The API checks that the signed-in user may read or change the project (the AI model: its owner;
+// the research brief: owner or editor).
 
 export type LlmInput = {
   provider: LlmProviderId;
@@ -85,4 +92,22 @@ export async function resetLlmSettings(
   }
   revalidatePath(`/projects/${projectId}`, "layout");
   return { error: null };
+}
+
+export async function saveBrief(
+  projectId: number,
+  brief: ResearchBrief | null,
+): Promise<{ error: string | null; brief?: ResearchBrief | null }> {
+  await requireUser();
+  try {
+    const project = await apiFetch<Project>(`/projects/${projectId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ brief }),
+    });
+    revalidatePath(`/projects/${projectId}`, "layout");
+    return { error: null, brief: project.brief };
+  } catch (e) {
+    if (e instanceof ApiError) return { error: message(e) };
+    throw e;
+  }
 }

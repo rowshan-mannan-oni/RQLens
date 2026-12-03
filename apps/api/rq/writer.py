@@ -11,13 +11,21 @@ from typing import Any
 from api.agent import grounding
 from api.agent.tools import ProjectContext
 from api.llm.client import LLMClient
-from api.rq.mapper import schema_for
+from api.rq.mapper import context_block, schema_for
 from api.rq.schemas import Mapping, ParsedRQ, RuleResult, Suggestion, Suggestions, Verdict, Writeup
 from api.semantic.column_retrieval import ColumnRetriever
 
 PROMPTS = Path(__file__).parent.parent / "prompts"
-EXPLAIN_VERSION = "rq_explain.v1"
-SUGGEST_VERSION = "rq_suggest.v1"
+EXPLAIN_VERSION = "rq_explain.v2"
+SUGGEST_VERSION = "rq_suggest.v2"
+
+
+def design_of(parsed: ParsedRQ, mapping: Mapping) -> str:
+    """experiment when the parse says so or the researcher marked a construct as set by the
+    design; observational otherwise."""
+    if parsed.design == "experiment" or any(c.source == "design" for c in mapping.constructs):
+        return "experiment"
+    return "observational"
 
 
 def assessment_payload(
@@ -30,14 +38,17 @@ def assessment_payload(
     return {
         "verdict": verdict,
         "question_type": parsed.type,
+        "design": design_of(parsed, mapping),
         "population": parsed.population,
         "constructs": [
             {
                 "name": c.name,
                 "role": c.role,
+                "source": c.source,
+                **({"inputs": c.inputs} if c.source == "produced" and c.inputs else {}),
                 "mapped_to": (
                     None
-                    if c.status == "rejected" or not c.candidates
+                    if c.source != "data" or c.status == "rejected" or not c.candidates
                     else {
                         "table": c.candidates[0].table,
                         "column": c.candidates[0].column,
@@ -59,6 +70,7 @@ async def explain(
     text: str,
     payload: dict[str, Any],
     project_id: int | None = None,
+    context: dict[str, Any] | None = None,
 ) -> tuple[Writeup, dict[str, Any]]:
     """The write-up, and its grounding result."""
     pool = grounding.collect_numbers(payload, text)
@@ -66,7 +78,8 @@ async def explain(
         {"role": "system", "content": (PROMPTS / f"{EXPLAIN_VERSION}.md").read_text("utf-8")},
         {
             "role": "user",
-            "content": f"<research_question>\n{text}\n</research_question>\n<assessment>\n"
+            "content": context_block(context or {})
+            + f"<research_question>\n{text}\n</research_question>\n<assessment>\n"
             + json.dumps(payload, ensure_ascii=False, default=str)
             + "\n</assessment>",
         },
@@ -128,10 +141,12 @@ async def suggest(
     retriever: ColumnRetriever | None = None,
     project_id: int | None = None,
 ) -> list[Suggestion]:
-    schema = await schema_for(ctx, " ".join([ctx.topic or "", *existing]), retriever)
+    research = ctx.research_context()
+    words = " ".join([*(str(v) for v in research.values()), *existing])
+    schema = await schema_for(ctx, words, retriever)
     content = (
-        f"<topic>\n{ctx.topic or ''}\n</topic>\n"
-        f"<existing_questions>\n{json.dumps(existing, ensure_ascii=False)}\n"
+        context_block(research)
+        + f"<existing_questions>\n{json.dumps(existing, ensure_ascii=False)}\n"
         "</existing_questions>\n"
         f"<schema>\n{json.dumps(schema, ensure_ascii=False, default=str)}\n</schema>"
     )

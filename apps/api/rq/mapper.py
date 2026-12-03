@@ -1,7 +1,9 @@
 """Steps 1 and 2: parse a research question, then map its constructs to columns.
 
-Both are LLM calls with structured output. The model sees the question, the research topic and
-the schema (names, types, descriptions, statistics and masked frequent values), never rows.
+Both are LLM calls with structured output. The model sees the question, the research context
+(topic and research brief) and the schema (names, types, descriptions, statistics and masked
+frequent values), never rows. Only constructs found in the data are mapped: those set by the
+researcher's design or produced by their method are not columns (see DECISIONS.md).
 Everything the model proposes is validated: unknown tables or columns are dropped, and SQL
 fragments (derived expressions, population filters) must pass the SQL guard.
 """
@@ -13,14 +15,15 @@ from typing import Any
 from api.agent.tools import WIDE_TABLE, ColumnInfo, ProjectContext
 from api.ingest.names import quote
 from api.llm.client import LLMClient
+from api.rq.feasibility import same_tables
 from api.rq.schemas import Candidate, MappedConstruct, Mapping, ParsedRQ
 from api.semantic.column_retrieval import ColumnRetriever
 from api.semantic.describer import column_evidence
 from api.sql.guard import GuardError, check_sql
 
 PROMPTS = Path(__file__).parent.parent / "prompts"
-PARSE_VERSION = "rq_parse.v1"
-MAP_VERSION = "rq_map.v1"
+PARSE_VERSION = "rq_parse.v2"
+MAP_VERSION = "rq_map.v2"
 WIDE_KEEP = 40  # columns per wide table shown to the mapper
 
 
@@ -28,12 +31,17 @@ def _prompt(version: str) -> str:
     return (PROMPTS / f"{version}.md").read_text(encoding="utf-8")
 
 
+def context_block(context: dict[str, Any]) -> str:
+    """The research context as a prompt section; empty when there is none."""
+    if not context:
+        return ""
+    return f"<research_context>\n{json.dumps(context, ensure_ascii=False)}\n</research_context>\n"
+
+
 async def parse(
-    client: LLMClient, text: str, topic: str | None, project_id: int | None = None
+    client: LLMClient, text: str, context: dict[str, Any], project_id: int | None = None
 ) -> ParsedRQ:
-    content = f"<research_question>\n{text}\n</research_question>"
-    if topic:
-        content = f"<topic>\n{topic}\n</topic>\n" + content
+    content = context_block(context) + f"<research_question>\n{text}\n</research_question>"
     result = await client.complete_structured(
         [
             {"role": "system", "content": _prompt(PARSE_VERSION)},
@@ -93,10 +101,11 @@ async def map_constructs(
     project_id: int | None = None,
 ) -> tuple[Mapping, list[str]]:
     """Propose a mapping; returns it validated, with the problems that were removed."""
-    query = text + " " + " ".join(c.name for c in parsed.constructs)
+    query = text + " " + " ".join(c.name for c in parsed.constructs if c.source == "data")
     schema = await schema_for(ctx, query, retriever)
     content = (
-        f"<research_question>\n{text}\n</research_question>\n"
+        context_block(ctx.research_context())
+        + f"<research_question>\n{text}\n</research_question>\n"
         f"<constructs>\n{json.dumps(parsed.model_dump(), ensure_ascii=False)}\n</constructs>\n"
         f"<schema>\n{json.dumps(schema, ensure_ascii=False, default=str)}\n</schema>"
     )
@@ -108,8 +117,44 @@ async def map_constructs(
         project_id=project_id,
     )
     assert result.parsed is not None
-    mapping = align(result.parsed, parsed)
-    return validate(ctx, mapping)
+    mapping, problems = validate(ctx, align(result.parsed, parsed))
+    return split_by_tables(ctx, mapping), problems
+
+
+def split_by_tables(ctx: ProjectContext, mapping: Mapping) -> Mapping:
+    """A construct the records must be split by, with no column for it, is the tables
+    themselves when the data comes as one table per unit with the same columns."""
+    mapped = [
+        c.candidates[0]
+        for c in mapping.constructs
+        if c.source == "data" and c.status != "rejected" and c.candidates
+    ]
+    plain = [m for m in mapped if m.match in ("direct", "proxy") and m.column]
+    if not plain:
+        return mapping
+    primary = plain[0].table
+    siblings = same_tables(ctx, primary)
+    if len(siblings) < 2:
+        return mapping
+    constructs = [
+        c.model_copy(
+            update={
+                "candidates": [
+                    Candidate(
+                        table=primary,
+                        match="tables",
+                        kind="categorical",
+                        justification=f"The records are split into {len(siblings)} tables "
+                        "with the same columns; each table is one group.",
+                    )
+                ]
+            }
+        )
+        if c.splits_data and c.source == "data" and c.status != "rejected" and not c.candidates
+        else c
+        for c in mapping.constructs
+    ]
+    return mapping.model_copy(update={"constructs": constructs})
 
 
 def align(mapping: Mapping, parsed: ParsedRQ) -> Mapping:
@@ -126,7 +171,15 @@ def align(mapping: Mapping, parsed: ParsedRQ) -> Mapping:
             free.remove(i)
         found = mapping.constructs[index] if index is not None else None
         constructs.append(
-            MappedConstruct(name=c.name, role=c.role, candidates=found.candidates if found else [])
+            MappedConstruct(
+                name=c.name,
+                role=c.role,
+                source=c.source,
+                inputs=c.inputs,
+                splits_data=c.splits_data,
+                # Constructs set by the design or produced by the method are never columns.
+                candidates=found.candidates if found and c.source == "data" else [],
+            )
         )
     return mapping.model_copy(update={"constructs": constructs})
 
@@ -135,8 +188,15 @@ def validate(ctx: ProjectContext, mapping: Mapping) -> tuple[Mapping, list[str]]
     """Drop candidates and filters that do not refer to real columns or fail the SQL guard."""
     problems: list[str] = []
     names = [t.table for t in ctx.tables]
+    # A produced construct is computed from other constructs of the question, never from the
+    # condition the experiment sets.
+    construct_names = {c.name.strip().lower() for c in mapping.constructs if c.source != "design"}
     constructs = []
     for mc in mapping.constructs:
+        # A produced construct may only be computed from constructs of the same question.
+        inputs = [
+            i for i in mc.inputs if i.strip().lower() in construct_names and i.strip() != mc.name
+        ]
         kept: list[Candidate] = []
         for cand in mc.candidates[:3]:
             fixed, problem = _check_candidate(ctx, cand, names)
@@ -147,10 +207,20 @@ def validate(ctx: ProjectContext, mapping: Mapping) -> tuple[Mapping, list[str]]
         status = mc.status
         if not kept and status == "confirmed":
             status = "proposed"
-        constructs.append(mc.model_copy(update={"candidates": kept, "status": status}))
+        constructs.append(
+            mc.model_copy(
+                update={
+                    "candidates": kept,
+                    "status": status,
+                    "inputs": inputs if mc.source == "produced" else [],
+                }
+            )
+        )
 
     population = mapping.population_filter
-    primary = next((c.candidates[0].table for c in constructs if c.candidates), None)
+    primary = next(
+        (c.candidates[0].table for c in constructs if c.candidates and c.source == "data"), None
+    )
     if population and population.strip():
         table = primary or names[0]
         try:
@@ -192,6 +262,13 @@ def _check_candidate(
     table = next((t for t in ctx.tables if t.table.lower() == cand.table.lower()), None)
     if table is None:
         return None, f"unknown table {cand.table!r}"
+    if cand.match == "tables":
+        same = same_tables(ctx, table.table)
+        if len(same) < 2:
+            return None, f"no other table has the same columns as {table.table}"
+        return cand.model_copy(
+            update={"table": table.table, "column": None, "expression": None}
+        ), None
     if cand.match == "derivable":
         if not cand.expression:
             return None, "a derivable match needs an expression"
