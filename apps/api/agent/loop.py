@@ -184,13 +184,13 @@ async def run_agent(
         if not result.tool_calls:
             # The model replied in plain text. Accept it as the answer, still checked.
             # Small local models sometimes write the final_answer call out as text.
-            args = _text_final_answer(result.text) or {}
-            text = str(args.get("answer") or result.text).strip()
+            written = _text_final_answer(result.text) or {}
+            text = str(written.get("answer") or result.text).strip()
             text = text or "I could not produce an answer."
-            kind = str(args.get("kind") or "answer")
+            kind = str(written.get("kind") or "answer")
             if kind not in ("answer", "clarification", "cannot_answer"):
                 kind = "answer"
-            yield finish(kind, text, args, grounding.check(text, box.state.numbers))
+            yield finish(kind, text, written, grounding.check(text, box.state.numbers))
             return
 
         messages.append(result.message or {"role": "assistant", "content": result.text})
