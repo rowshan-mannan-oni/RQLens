@@ -183,8 +183,14 @@ async def run_agent(
 
         if not result.tool_calls:
             # The model replied in plain text. Accept it as the answer, still checked.
-            text = result.text.strip() or "I could not produce an answer."
-            yield finish("answer", text, {}, grounding.check(text, box.state.numbers))
+            # Small local models sometimes write the final_answer call out as text.
+            args = _text_final_answer(result.text) or {}
+            text = str(args.get("answer") or result.text).strip()
+            text = text or "I could not produce an answer."
+            kind = str(args.get("kind") or "answer")
+            if kind not in ("answer", "clarification", "cannot_answer"):
+                kind = "answer"
+            yield finish(kind, text, args, grounding.check(text, box.state.numbers))
             return
 
         messages.append(result.message or {"role": "assistant", "content": result.text})
@@ -285,6 +291,23 @@ def _parse_args(call: ToolCall) -> dict[str, Any] | None:
     except json.JSONDecodeError:
         return None
     return args if isinstance(args, dict) else None
+
+
+_TEXT_FINAL = re.compile(r"^(?:final_answer\s*)?(?:```(?:json)?\s*)?(\{.*\})\s*(?:```)?$", re.S)
+
+
+def _text_final_answer(text: str) -> dict[str, Any] | None:
+    """Arguments of a final_answer call written as text ('final_answer\\n{"answer": ...}')."""
+    m = _TEXT_FINAL.match(text.strip())
+    if m is None:
+        return None
+    try:
+        args = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(args, dict) or not isinstance(args.get("answer"), str):
+        return None
+    return args
 
 
 def _tool_message(call: ToolCall, content: dict[str, Any]) -> Message:

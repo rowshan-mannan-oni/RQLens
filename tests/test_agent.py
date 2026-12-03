@@ -288,6 +288,34 @@ async def test_clarifying_question(db: Path) -> None:
     assert outcome.query_ids == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'final_answer\n{"answer": "There are 666 women.", "kind": "answer", "query_ids": [1]}',
+        '```json\n{"answer": "There are 666 women.", "query_ids": [1]}\n```',
+    ],
+)
+async def test_final_answer_written_as_text(db: Path, text: str) -> None:
+    # Small local models sometimes write the final_answer call as text, not a tool call.
+    llm = ScriptedLLM(
+        [
+            tool_reply(("run_sql", {"sql": COUNT_SQL, "purpose": "count"})),
+            {"role": "assistant", "content": text},
+        ]
+    )
+    outcome, _ = await run(llm, make_box(db))
+    assert outcome.kind == "answer"
+    assert outcome.answer == "There are 666 women."
+    assert outcome.query_ids == [1]
+    assert outcome.grounding is not None and outcome.grounding["ok"]
+
+
+async def test_plain_text_answer_is_kept(db: Path) -> None:
+    llm = ScriptedLLM([{"role": "assistant", "content": "Women are coded {F} in gender."}])
+    outcome, _ = await run(llm, make_box(db))
+    assert outcome.answer == "Women are coded {F} in gender."
+
+
 async def test_tool_call_limit_forces_a_final_answer(db: Path) -> None:
     llm = ScriptedLLM(
         [
