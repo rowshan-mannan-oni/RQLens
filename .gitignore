@@ -14,7 +14,7 @@ __pycache__/
 !.env.prod.example
 
 # Uploaded data and per-project DuckDB files
-data/
+/data/
 *.duckdb
 *.duckdb.wal
 

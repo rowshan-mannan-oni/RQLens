@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
+import { AskSwitch } from "@/components/ask/ask-switch";
 import { ChatView } from "@/components/chat/chat-view";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -11,7 +12,7 @@ import { createChat, deleteChat } from "../actions";
 import type { Chat, ChatDetail, Dataset, Paper, Project } from "@/lib/types";
 
 export default async function ChatPage(
-  props: PageProps<"/projects/[id]/chat/[chatId]">,
+  props: PageProps<"/projects/[id]/ask/data/[chatId]">,
 ) {
   const session = await auth();
   if (!session?.user) redirect("/");
@@ -47,19 +48,20 @@ export default async function ChatPage(
       className="grid grid-cols-1 gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)]"
     >
       <aside className="flex flex-col gap-3 text-sm md:sticky md:top-20 md:self-start">
+        <AskSwitch projectId={project.id} current="data" />
         <form action={createChat.bind(null, project.id)}>
           <button className="btn btn-secondary w-full justify-start">
             <Plus className="h-4 w-4" aria-hidden />
             New chat
           </button>
         </form>
-        <nav aria-label="Chats" className="flex flex-col gap-1">
+        <nav aria-label="Data chats" className="flex flex-col gap-1">
           <p className="eyebrow px-2 pt-2 pb-1">Recent</p>
           <ul className="flex max-h-48 flex-col gap-0.5 overflow-y-auto md:max-h-[60vh]">
             {chats.map((c) => (
               <li key={c.id}>
                 <Link
-                  href={`/projects/${project.id}/chat/${c.id}`}
+                  href={`/projects/${project.id}/ask/data/${c.id}`}
                   aria-current={c.id === detail.chat.id ? "page" : undefined}
                   className="text-muted hover:bg-surface-3 hover:text-fg aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-fg flex items-center gap-2 truncate rounded-lg px-2 py-1.5 transition-colors aria-[current=page]:font-medium"
                 >
@@ -85,7 +87,7 @@ export default async function ChatPage(
               <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>
                 {ready.length === 0
-                  ? "No datasets are ready yet."
+                  ? "No datasets are ready yet. "
                   : `Tables: ${ready.map((d) => d.table_name).join(", ")}. `}
                 The AI sees the schema, column statistics
                 {project.share_samples ? ", masked example values" : ""} and up

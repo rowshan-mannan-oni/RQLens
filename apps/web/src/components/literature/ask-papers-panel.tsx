@@ -37,7 +37,7 @@ export function AskPapersPanel({
 }) {
   const [question, setQuestion] = useState("");
   const input = useRef<HTMLTextAreaElement>(null);
-  const chatsHref = `/projects/${projectId}/literature/chat`;
+  const chatsHref = `/projects/${projectId}/ask/papers`;
   const available = ready > 0;
 
   return (

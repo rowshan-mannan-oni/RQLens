@@ -210,9 +210,9 @@ export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
                 text="Ranked patterns, each with its test and query."
               />
               <NextStep
-                href={`/projects/${project.id}/chat`}
+                href={`/projects/${project.id}/ask/data`}
                 icon={MessagesSquare}
-                title="Chat with your data"
+                title="Ask your data"
                 text="Ask questions; see the SQL behind every answer."
               />
             </nav>

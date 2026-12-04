@@ -154,7 +154,7 @@ export function ExtractionView({
           )}
         </div>
         <Link
-          href={`/projects/${projectId}/literature/chat?papers=${paper.id}`}
+          href={`/projects/${projectId}/ask/papers?papers=${paper.id}`}
           className="btn btn-ghost btn-sm"
           title="Ask a question of this paper; answers cite its sentences"
         >

@@ -1,8 +1,9 @@
-import { ArrowLeft, BookOpen, MessageSquare, Plus, Trash2 } from "lucide-react";
+import { BookOpen, MessageSquare, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
+import { AskSwitch } from "@/components/ask/ask-switch";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PaperChat } from "@/components/literature/paper-chat";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -18,7 +19,7 @@ import { createPaperChat, deletePaperChat } from "../actions";
 const MAX_QUESTION = 2000;
 
 export default async function PaperChatPage(
-  props: PageProps<"/projects/[id]/literature/chat/[chatId]">,
+  props: PageProps<"/projects/[id]/ask/papers/[chatId]">,
 ) {
   const session = await auth();
   if (!session?.user) redirect("/");
@@ -55,13 +56,7 @@ export default async function PaperChatPage(
   return (
     <div className="grid grid-cols-1 gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)]">
       <aside className="flex flex-col gap-3 text-sm md:sticky md:top-20 md:self-start">
-        <Link
-          href={`/projects/${project.id}/literature`}
-          className="btn btn-ghost btn-sm w-fit"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden />
-          Papers and tables
-        </Link>
+        <AskSwitch projectId={project.id} current="papers" />
         {canAsk && (
           <form action={createPaperChat.bind(null, project.id, chosen)}>
             <button className="btn btn-secondary w-full justify-start">
@@ -76,7 +71,7 @@ export default async function PaperChatPage(
             {chats.map((c) => (
               <li key={c.id}>
                 <Link
-                  href={`/projects/${project.id}/literature/chat/${c.id}`}
+                  href={`/projects/${project.id}/ask/papers/${c.id}`}
                   aria-current={c.id === detail.chat.id ? "page" : undefined}
                   className="text-muted hover:bg-surface-3 hover:text-fg aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-fg flex items-center gap-2 truncate rounded-lg px-2 py-1.5 transition-colors aria-[current=page]:font-medium"
                 >
@@ -102,7 +97,7 @@ export default async function PaperChatPage(
               <BookOpen className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
               <span>
                 {ready === 0
-                  ? "No papers are ready yet. Upload papers on the literature page."
+                  ? "No papers are ready yet. Upload papers on the Papers tab."
                   : `Answers come only from sentences of your ${ready} paper${ready === 1 ? "" : "s"} that a search finds for each question; each citation is checked against the paper.`}
               </span>
             </p>
