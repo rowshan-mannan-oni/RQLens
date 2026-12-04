@@ -95,9 +95,13 @@ body {
   color: var(--brand-fg);
 }
 
-:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
+/* In the base layer so a component with its own focus style (outline-none plus a ring) can
+   turn this off; unlayered CSS would beat every Tailwind utility. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+  }
 }
 
 code {
