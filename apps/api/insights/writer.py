@@ -19,7 +19,7 @@ from api.insights.ranking import Ranked
 from api.insights.spec import column
 from api.llm.client import LLMClient
 
-WRITE_VERSION = "insights_write.v1"
+WRITE_VERSION = "insights_write.v2"
 PROMPT = Path(__file__).parent.parent / "prompts" / f"{WRITE_VERSION}.md"
 
 TEST_NAMES = {
@@ -96,7 +96,8 @@ def title_and_statement(ctx: ProjectContext, r: Ranked) -> tuple[str, str]:
             if r.status == "no_evidence"
             else f"{y} tends to {direction} as {x} increases ({r.magnitude} effect)"
         )
-    return title, f"{body} ({stats})."
+    # Name the table: in a project with many tables, "n = 3,767" alone does not say which.
+    return title, f"In {spec.table}, {body} ({stats})."
 
 
 def caveats(r: Ranked, confounders: list[dict[str, Any]]) -> list[str]:
@@ -128,7 +129,13 @@ async def rewrite(
 ) -> dict[int, tuple[str, dict[str, Any]]]:
     """LLM rewrites keyed by item index, each with its grounding result; failures are absent."""
     payload = [
-        {"index": i, "title": it["title"], "draft": it["statement"], "result": it["result"]}
+        {
+            "index": i,
+            "title": it["title"],
+            "table": it.get("table"),
+            "draft": it["statement"],
+            "result": it["result"],
+        }
         for i, it in enumerate(items)
     ]
     result = await client.complete_structured(

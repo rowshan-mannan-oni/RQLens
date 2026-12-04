@@ -127,13 +127,25 @@ export default async function ComparePage(
 
       {c.tables.length > 1 && (
         <section className="flex flex-col gap-2">
-          <h2 className="section-title">How the files link</h2>
+          <h2 className="section-title">
+            How the files link
+            {links.length > 0 && (
+              <span className="text-subtle ml-2 text-sm font-normal tabular-nums">
+                {formatInt(links.length)}
+              </span>
+            )}
+          </h2>
           {links.length === 0 ? (
             <p className="text-muted text-sm">
               No shared key columns were detected between these files.
             </p>
           ) : (
-            <ul className="flex flex-col gap-1 text-sm">
+            // Focusable so the list can be scrolled from the keyboard.
+            <ul
+              tabIndex={0}
+              aria-label="How the files link"
+              className="scroll-box flex max-h-72 flex-col gap-1 px-3 py-2 text-sm"
+            >
               {links.map((l) => (
                 <li key={l.id}>
                   {l.left.filename} ·{" "}

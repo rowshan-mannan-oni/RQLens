@@ -28,10 +28,16 @@ export function ChatView({
   projectId,
   chatId,
   initialMessages,
+  onBusyChange,
+  onAnswered,
 }: {
   projectId: number;
   chatId: number;
   initialMessages: ChatMessage[];
+  /** Called with true when a question is sent and false when the answer (or an error) is in. */
+  onBusyChange?: (busy: boolean) => void;
+  /** Called after an answer is saved; the chat's title may have changed. */
+  onAnswered?: () => void;
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
@@ -52,6 +58,7 @@ export function ChatView({
   async function ask(question: string) {
     setError(null);
     setPending({ question, accepted: false, status: "Sending", steps: [] });
+    onBusyChange?.(true);
     try {
       const res = await fetch(
         `/api/projects/${projectId}/chats/${chatId}/messages`,
@@ -103,11 +110,13 @@ export function ChatView({
         throw new Error(
           "The connection closed before the answer arrived. Reload the page to see it once it is saved.",
         );
+      onAnswered?.();
       router.refresh(); // the chat title in the sidebar may have changed
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setPending(null);
+      onBusyChange?.(false);
     }
   }
 

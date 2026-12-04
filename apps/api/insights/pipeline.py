@@ -117,7 +117,15 @@ async def generate(
         try:
             rewrites = await writer.rewrite(
                 client,
-                [{"title": x.title, "statement": x.statement, "result": x.result} for x in records],
+                [
+                    {
+                        "title": x.title,
+                        "table": (x.spec or {}).get("table"),
+                        "statement": x.statement,
+                        "result": x.result,
+                    }
+                    for x in records
+                ],
                 ctx.project_id or None,
             )
         except Exception as exc:
@@ -158,7 +166,9 @@ def _record(ctx: ProjectContext, r: Ranked, found: list[dict[str, Any]]) -> Insi
         effect_size=res.effect_size,
         p_value=res.p_value,
         p_adjusted=r.p_adjusted,
-        grounding=grounding.check(statement, grounding.collect_numbers(result)).to_json(),
+        grounding=grounding.check(
+            statement, grounding.collect_numbers(result, o.spec.table)
+        ).to_json(),
     )
 
 

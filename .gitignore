@@ -32,3 +32,6 @@ Thumbs.db
 
 # Local Redis snapshot
 dump.rdb
+
+# Dev server output
+*.log

@@ -1,5 +1,6 @@
 """Rule-based data-quality warnings. No LLM: every rule is a fixed threshold that can be tested."""
 
+from datetime import date
 from typing import Any, Literal, TypedDict
 
 Severity = Literal["info", "warning", "severe"]
@@ -41,7 +42,20 @@ SENTINEL_MIN_COUNT = 2
 UNIT_SHARE = 0.8
 UNIT_MIN_SHARE = 0.01
 NEAR_PERFECT = {"spearman": 0.98, "cramers_v": 0.95, "eta": 0.95}
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 MEASURE_LABEL = {"spearman": "Spearman rho", "cramers_v": "Cramér's V", "eta": "eta"}
+
+
+def period_label(start: str, period: str) -> str:
+    """Name a period by its start date (ISO): 'Jan 2004', 'Q1 2004', '2004', or the date."""
+    d = date.fromisoformat(start[:10])
+    if period == "month":
+        return f"{MONTHS[d.month - 1]} {d.year}"  # not strftime: %b follows the locale
+    if period == "quarter":
+        return f"Q{(d.month - 1) // 3 + 1} {d.year}"
+    if period == "year":
+        return str(d.year)
+    return d.isoformat()
 
 
 def column_warnings(name: str, original: str, profile: dict[str, Any]) -> list[DataWarning]:
@@ -117,12 +131,18 @@ def column_warnings(name: str, original: str, profile: dict[str, Any]) -> list[D
 
     datetime_ = profile.get("datetime")
     if datetime_ and datetime_["empty_periods"]:
+        period = datetime_["period"]
+        counts = datetime_["counts"]
         out.append(
             warning(
                 "date_gaps",
                 "warning",
-                f"'{original}' has no rows in {datetime_['empty_periods']} of "
-                f"{len(datetime_['counts'])} {datetime_['period']} periods.",
+                f"'{original}' has no rows in {datetime_['empty_periods']} of the "
+                f"{len(counts)} {period}s from {period_label(counts[0]['period'], period)} to "
+                f"{period_label(counts[-1]['period'], period)}. The 'Rows per {period}' chart "
+                f"shows where the gaps are. Counts and averages per {period} over the whole "
+                f"range include these empty {period}s; if the gaps are at the start or end, "
+                "consider limiting time-based analysis to the busier stretch.",
                 column=name,
                 details={"empty_periods": datetime_["empty_periods"]},
             )
