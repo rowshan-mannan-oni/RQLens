@@ -178,13 +178,18 @@ export function ColumnsTable({
                 {isOpen && r.profile && (
                   <tr>
                     <td colSpan={7} className="bg-surface-2 px-3 py-4">
-                      <ColumnDetail
-                        column={r.column}
-                        profile={r.profile}
-                        warnings={r.warnings}
-                        projectId={projectId}
-                        datasetId={datasetId}
-                      />
+                      {/* Inline-size containment: long content here (a 40,000-character
+                          sample) must not widen the table; it takes the width the
+                          rows above give it, and truncates or wraps inside that. */}
+                      <div className="contain-inline-size">
+                        <ColumnDetail
+                          column={r.column}
+                          profile={r.profile}
+                          warnings={r.warnings}
+                          projectId={projectId}
+                          datasetId={datasetId}
+                        />
+                      </div>
                     </td>
                   </tr>
                 )}
