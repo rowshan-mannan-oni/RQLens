@@ -9,6 +9,7 @@ import {
   FileText,
   ListChecks,
   LoaderCircle,
+  RotateCw,
   Sparkles,
   Undo2,
   X,
@@ -18,13 +19,16 @@ import { useId, useMemo, useRef, useState, useTransition } from "react";
 
 import {
   fillWithAI,
+  rerun,
   revertCell,
   reviewCell,
   setCell,
 } from "@/app/projects/[id]/literature/actions";
 import type { ActionState } from "@/components/confirm-dialog";
 import {
+  aiFailure,
   editText,
+  hasAIAnswer,
   isEmpty,
   parseText,
   valueText,
@@ -105,6 +109,11 @@ export function ExtractionView({
   ).length;
   const empty = table.columns.filter((c) => isEmpty(cells.get(c.key))).length;
   const filling = table.columns.filter((c) => busy(cells.get(c.key))).length;
+  // Fields with an AI value that a re-run replaces; values typed in are kept.
+  const fromAI = table.columns.filter((c) => {
+    const cell = cells.get(c.key);
+    return cell && cell.source !== "user" && !isEmpty(cell);
+  }).length;
 
   const focusCell = focus ? cells.get(focus.key) : undefined;
   const focusColumn = focus
@@ -204,6 +213,30 @@ export function ExtractionView({
           >
             <Sparkles className="h-3.5 w-3.5" aria-hidden />
             Complete with AI{empty > 0 ? ` (${empty})` : ""}
+          </button>
+        )}
+        {canEdit && (
+          <button
+            type="button"
+            data-edit
+            className="btn btn-secondary btn-sm"
+            disabled={pending || fromAI === 0 || filling > 0}
+            title={
+              fromAI === 0
+                ? "No field has an AI value yet; use Complete with AI"
+                : "Ask the AI again for every field it filled; values you typed in are kept"
+            }
+            onClick={() => {
+              if (
+                confirm(
+                  `Run the AI again on the ${fromAI} field${fromAI === 1 ? "" : "s"} it filled? Its new answers replace the current ones; values you typed in are kept.`,
+                )
+              )
+                run(() => rerun(projectId, table.id, { paper_id: paper.id }));
+            }}
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden />
+            Run AI again
           </button>
         )}
       </div>
@@ -467,7 +500,14 @@ function Field({
             </span>
           )}
           {!filling && cell?.source === "llm" && cell.value_json != null && (
-            <span className="badge badge-brand" title="Filled by the AI">
+            <span
+              className="badge badge-brand"
+              title={
+                cell.updated_by_email
+                  ? `Filled by the AI at ${cell.updated_by_email}'s request`
+                  : "Filled by the AI"
+              }
+            >
               <Sparkles className="h-3 w-3" aria-hidden />
               AI
             </span>
@@ -481,7 +521,19 @@ function Field({
             </span>
           )}
           {cell?.source === "user" && cell.value_json != null && (
-            <span className="badge badge-neutral">By hand</span>
+            <span
+              className="badge badge-neutral max-w-64"
+              title={
+                cell.updated_by_email
+                  ? `Typed in by ${cell.updated_by_email}`
+                  : undefined
+              }
+            >
+              <span className="truncate">
+                By hand
+                {cell.updated_by_email && ` · ${cell.updated_by_email}`}
+              </span>
+            </span>
           )}
           {cell?.status === "unverified" && (
             <span
@@ -570,9 +622,15 @@ function Field({
             {cell.note ?? "The AI could not fill this field."}
           </span>
         )}
-        {cell?.source === "user" && cell.ai_json && (
+        {!filling && aiFailure(cell) && (
+          <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            {aiFailure(cell)}
+          </span>
+        )}
+        {cell && hasAIAnswer(cell) && (
           <span className="text-subtle">
-            AI suggested: {valueText(cell.ai_json.value) || "not found"}
+            AI suggested: {valueText(cell.ai_json!.value) || "not found"}
           </span>
         )}
 
@@ -600,6 +658,30 @@ function Field({
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden />
               Fill with AI
+            </button>
+          )}
+          {canEdit && !filling && cell && !isEmpty(cell) && (
+            <button
+              type="button"
+              data-edit
+              className="btn btn-ghost btn-sm"
+              disabled={pending}
+              title={
+                cell.source === "user"
+                  ? "Ask the AI for this field; your value is kept and its answer is shown beside it"
+                  : "Ask the AI for this field again; its new answer replaces this one"
+              }
+              onClick={() =>
+                run(() =>
+                  rerun(projectId, tableId, {
+                    paper_id: paperId,
+                    column_key: column.key,
+                  }),
+                )
+              }
+            >
+              <RotateCw className="h-3.5 w-3.5" aria-hidden />
+              Ask AI again
             </button>
           )}
           {canEdit && cell && fromAI && cell.value_json != null && (
@@ -645,7 +727,7 @@ function Field({
               </button>
             </>
           )}
-          {canEdit && cell?.source === "user" && cell.ai_json && (
+          {canEdit && cell && hasAIAnswer(cell) && (
             <button
               type="button"
               data-edit

@@ -14,6 +14,7 @@ import type {
   ReferenceEntry,
   ReviewTableSummary,
   ReviewTemplate,
+  TableProgress,
 } from "@/lib/types";
 import { createTable } from "./actions";
 
@@ -28,12 +29,14 @@ export default async function LiteraturePage(
   let tables: ReviewTableSummary[];
   let templates: ReviewTemplate[];
   let references: ReferenceEntry[];
+  let progress: TableProgress[];
   try {
-    [papers, tables, templates, references] = await Promise.all([
+    [papers, tables, templates, references, progress] = await Promise.all([
       apiFetch<Paper[]>(`/projects/${id}/papers`),
       apiFetch<ReviewTableSummary[]>(`/projects/${id}/review-tables`),
       apiFetch<ReviewTemplate[]>(`/templates`),
       apiFetch<ReferenceEntry[]>(`/projects/${id}/papers/references`),
+      apiFetch<TableProgress[]>(`/projects/${id}/review-tables/progress`),
     ]);
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 422))
@@ -41,11 +44,25 @@ export default async function LiteraturePage(
     throw e;
   }
   const projectId = Number(id);
-  const reading = papers.some(
-    (p) => p.status === "queued" || p.status === "parsing",
-  );
+  const reading =
+    papers.some((p) => p.status === "queued" || p.status === "parsing") ||
+    progress.some((t) => t.papers.some((p) => p.filling > 0));
   const ready = papers.filter((p) => p.status === "ready").length;
   const templateName = new Map(templates.map((t) => [t.key, t.name]));
+  const readyIds = new Set(
+    papers.filter((p) => p.status === "ready").map((p) => p.id),
+  );
+  // Ready papers whose every field has a value or is marked not found, per table.
+  const extracted = new Map(
+    progress.map((t) => [
+      t.table_id,
+      t.columns > 0
+        ? t.papers.filter(
+            (p) => readyIds.has(p.paper_id) && p.done >= t.columns,
+          ).length
+        : 0,
+    ]),
+  );
 
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -88,7 +105,10 @@ export default async function LiteraturePage(
                       </span>
                       <span className="text-muted block truncate text-xs">
                         {templateName.get(t.template_key) ?? "Custom template"}{" "}
-                        · {ready} paper{ready === 1 ? "" : "s"}
+                        ·{" "}
+                        {ready > 0
+                          ? `${extracted.get(t.id) ?? 0} of ${ready} paper${ready === 1 ? "" : "s"} extracted`
+                          : "no papers yet"}
                       </span>
                     </span>
                     <ArrowRight
@@ -123,7 +143,13 @@ export default async function LiteraturePage(
           </div>
           <PaperUpload projectId={projectId} />
           {papers.length > 0 && (
-            <PaperList projectId={projectId} papers={papers} tables={tables} />
+            <PaperList
+              projectId={projectId}
+              papers={papers}
+              tables={tables}
+              progress={progress}
+              me={session.user.email?.toLowerCase() ?? null}
+            />
           )}
         </section>
       </div>

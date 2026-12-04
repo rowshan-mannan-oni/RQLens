@@ -138,9 +138,24 @@ async def _mark(
 ) -> None:
     async with get_sessionmaker()() as session:
         for cell in await _cells(session, table_id, paper_id, [c.key for c in columns]):
-            if cell.version == versions.get(cell.column_key) and cell.source != "user":
+            if cell.version != versions.get(cell.column_key):
+                continue
+            if cell.source != "user":
                 cell.status, cell.note = status, note[:2000]
+            elif status != "queued":
+                # The AI failed; the value typed in, and the AI's earlier answer, stay.
+                cell.status = _user_status(cell)
+                cell.note = f"{AI_FAILED}{note}"[:2000]
         await session.commit()
+
+
+# Starts the note of a value typed in when asking the AI about it failed.
+AI_FAILED = "The AI could not answer: "
+
+
+def _user_status(cell: ReviewCell) -> str:
+    """The status of a value typed in (see `_set_by_hand`): done, or not_found when cleared."""
+    return "done" if cell.value_json is not None else "not_found"
 
 
 async def _cells(session: Any, table_id: int, paper_id: int, keys: list[str]) -> list[ReviewCell]:
@@ -170,6 +185,8 @@ async def _store(
             snapshot = dataclasses.asdict(r)
             cell.ai_json = snapshot
             if cell.source == "user":
+                cell.status = _user_status(cell)
+                cell.note = None if cell.value_json is not None else "Cleared by you."
                 continue  # the user's value stays
             cell.status = r.status
             cell.value_json = r.value
@@ -234,8 +251,10 @@ async def queue_cells(
     keys: Sequence[str] | None,
     *,
     include_user: bool = False,
+    user_id: int | None = None,
 ) -> int:
-    """Create or reset the cells to (re)extract, bumping their version. Returns how many."""
+    """Create or reset the cells to (re)extract, bumping their version. Returns how many.
+    `user_id` is who asked: the AI's values are recorded as requested by them."""
     columns = [c.key for c in table_columns(table) if keys is None or c.key in keys]
     existing = {
         (c.paper_id, c.column_key): c
@@ -251,7 +270,13 @@ async def queue_cells(
             cell = existing.get((pid, key))
             if cell is None:
                 session.add(
-                    ReviewCell(table_id=table.id, paper_id=pid, column_key=key, status="queued")
+                    ReviewCell(
+                        table_id=table.id,
+                        paper_id=pid,
+                        column_key=key,
+                        status="queued",
+                        updated_by=user_id,
+                    )
                 )
                 n += 1
                 continue
@@ -260,5 +285,10 @@ async def queue_cells(
             cell.version += 1
             if cell.source != "user":
                 cell.status, cell.note = "queued", None
+                cell.updated_by = user_id
+            else:
+                # Asking the AI about a value typed in: the value stays, the field shows as
+                # filling until the AI's answer is stored beside it (see `_user_status`).
+                cell.status = "queued"
             n += 1
     return n

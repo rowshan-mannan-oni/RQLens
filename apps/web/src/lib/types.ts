@@ -618,6 +618,31 @@ export type ReviewCell = {
   } | null;
   review: "accepted" | "rejected" | null;
   updated_at: string;
+  /** Who last set the value, by hand or by asking the AI; null when no one asked. */
+  updated_by_email: string | null;
+};
+
+/** Someone who filled fields of a paper, typing them or asking the AI. */
+export type Contributor = {
+  email: string | null; // null: values no one asked for
+  by_hand: number;
+  by_ai: number;
+};
+
+export type PaperProgress = {
+  paper_id: number;
+  done: number; // fields with a value or marked not found
+  filling: number; // fields the AI is filling now
+  contributors: Contributor[];
+  last_edit_at: string | null;
+  last_edit_by: string | null;
+};
+
+/** Extraction progress of one literature table; papers with no cell yet are not listed. */
+export type TableProgress = {
+  table_id: number;
+  columns: number;
+  papers: PaperProgress[];
 };
 
 export type ReviewTableSummary = {
