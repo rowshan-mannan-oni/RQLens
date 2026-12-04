@@ -30,6 +30,12 @@ docker compose -f docker-compose.prod.yml ps   # every service should become "he
 
 The `migrate` service runs `alembic upgrade head` and exits. The API and worker wait for it to finish successfully. Run the same command again after `git pull` to deploy a new version; migrations run first each time.
 
+**Postgres needs pgvector** (paper chat stores passage embeddings). The Compose files use `pgvector/pgvector:pg16`, which is Postgres 16 with the extension. A database first created with the old `postgres:16-alpine` image keeps its data when you switch, but Alpine and Debian sort text differently, so rebuild the indexes once after the switch:
+
+```sh
+docker compose -f docker-compose.prod.yml exec -T postgres psql -U rqlens -d rqlens -c "REINDEX DATABASE rqlens;"
+```
+
 ## 3. Put TLS in front
 
 The web app listens on `WEB_PORT` (default 3000) over plain HTTP. Put a reverse proxy with TLS in front of it. With Caddy:
@@ -85,4 +91,4 @@ The volume name starts with the Compose project name, which defaults to the fold
 
 ## Platforms without Compose
 
-The API image (`apps/api/Dockerfile`, build with `--build-arg EXTRAS=sentry`) runs both the API (`uvicorn api.main:app --host 0.0.0.0 --port 8000`) and the worker (`arq api.worker.WorkerSettings`). Run `alembic upgrade head` as a release command. The web image is `apps/web/Dockerfile`. The API and worker must share the data directory (`DATA_DIR`), so on Railway or Fly.io run them on one machine with one volume, or give both the same mounted disk. Managed Postgres and Redis work; set `DATABASE_URL` (driver `postgresql+psycopg://`) and `REDIS_URL`.
+The API image (`apps/api/Dockerfile`, build with `--build-arg EXTRAS=sentry`) runs both the API (`uvicorn api.main:app --host 0.0.0.0 --port 8000`) and the worker (`arq api.worker.WorkerSettings`). Run `alembic upgrade head` as a release command. The web image is `apps/web/Dockerfile`. The API and worker must share the data directory (`DATA_DIR`), so on Railway or Fly.io run them on one machine with one volume, or give both the same mounted disk. Managed Postgres and Redis work if the Postgres offers the `vector` extension (most do: RDS, Cloud SQL, Supabase, Neon, Railway); set `DATABASE_URL` (driver `postgresql+psycopg://`) and `REDIS_URL`.

@@ -743,3 +743,42 @@ export type LlmTest = {
   reply: string | null;
   models: string[];
 };
+
+/** A sentence an answer cites, checked against the paper (see api/papers/chat.py). */
+export type PaperChatCitation = {
+  paper_id: number | null;
+  passage_id: number | null;
+  label: string; // "n:P3-S12" as the AI saw it
+  page: number | null;
+  quote: string;
+  score: number;
+  verified: boolean;
+};
+
+export type PaperChatStatement = {
+  text: string;
+  citations: PaperChatCitation[];
+  verified: boolean;
+  problems: string[];
+};
+
+export type PaperChatMessage = {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  created_at: string;
+  kind: "answer" | "not_found" | "error" | "pending" | null;
+  statements: PaperChatStatement[];
+  reason: string | null;
+  sources: number[]; // cited paper ids, in the order the answer numbers them
+  scope: { count: number; paper_ids: number[] | null } | null;
+  retrieval: {
+    mode: "hybrid" | "keyword";
+    chunks: number;
+    passages: number;
+    papers: number;
+  } | null;
+  usage: { calls: number; cost_usd: number } | null;
+};
+
+export type PaperChatDetail = { chat: Chat; messages: PaperChatMessage[] };

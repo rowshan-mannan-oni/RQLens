@@ -15,6 +15,7 @@ from api.routes import (
     health,
     insights,
     llm_settings,
+    paper_chat,
     papers,
     projects,
     query,
@@ -53,6 +54,7 @@ app.include_router(relationships.router)
 app.include_router(query.router)
 app.include_router(combine.router)
 app.include_router(chat.router)
+app.include_router(paper_chat.router)
 app.include_router(rqs.router)
 app.include_router(insights.router)
 app.include_router(report.router)
