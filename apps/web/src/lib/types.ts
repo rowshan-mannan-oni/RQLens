@@ -781,7 +781,7 @@ export type PaperChatMessage = {
   role: "user" | "assistant";
   content: string;
   created_at: string;
-  kind: "answer" | "not_found" | "error" | "pending" | null;
+  kind: "answer" | "not_found" | "error" | "pending" | "sweep" | null;
   statements: PaperChatStatement[];
   reason: string | null;
   sources: number[]; // cited paper ids, in the order the answer numbers them
@@ -793,6 +793,73 @@ export type PaperChatMessage = {
     papers: number;
   } | null;
   usage: { calls: number; cost_usd: number } | null;
+  mode?: "each" | null; // user messages asked of each paper in turn
+  sweep?: PaperSweep | null; // assistant messages of kind "sweep"
+};
+
+/** "Ask each paper": the kind of answer wanted. */
+export type SweepAnswerKind = "text" | "number" | "list" | "yes_no";
+
+export type SweepEstimate = {
+  papers: number;
+  reused: number; // answered from a table column
+  ask: number; // papers the AI reads
+  input_tokens: number;
+  output_tokens: number;
+  model: string | null;
+  cost_usd: string | null; // null when the model's price is not configured
+  max_cost_usd: string | null;
+};
+
+export type SweepSuggestion = {
+  table_id: number;
+  table: string;
+  column_key: string;
+  label: string;
+  filled: number;
+  score: number;
+};
+
+export type SweepEstimateOut = {
+  estimate: SweepEstimate;
+  suggestions: SweepSuggestion[];
+  configured: boolean;
+  message: string | null;
+};
+
+export type SweepAnswer = {
+  paper_id: number;
+  status:
+    | "queued"
+    | "running"
+    | "done"
+    | "not_found"
+    | "unverified"
+    | "failed"
+    | "cancelled";
+  source: "llm" | "metadata" | "table" | null;
+  value: string | number | string[] | null;
+  citations: Citation[];
+  confidence: string | null;
+  note: string | null;
+};
+
+export type PaperSweep = {
+  id: number;
+  message_id: number;
+  question: string;
+  column: { label: string; kind: string; options: string[] };
+  reuse: {
+    table_id: number;
+    table: string;
+    column_key: string;
+    label: string;
+  } | null;
+  estimate: SweepEstimate | null;
+  counts: Partial<Record<SweepAnswer["status"], number>>;
+  finished: boolean;
+  usage: { llm_calls: number; tokens: number; cost_usd: string };
+  answers: SweepAnswer[];
 };
 
 export type PaperChatDetail = { chat: Chat; messages: PaperChatMessage[] };

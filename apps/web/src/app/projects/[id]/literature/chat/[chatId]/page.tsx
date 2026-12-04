@@ -6,7 +6,13 @@ import { auth } from "@/auth";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PaperChat } from "@/components/literature/paper-chat";
 import { ApiError, apiFetch } from "@/lib/api";
-import type { Chat, Paper, PaperChatDetail, Project } from "@/lib/types";
+import type {
+  Chat,
+  Paper,
+  PaperChatDetail,
+  Project,
+  ReviewTableSummary,
+} from "@/lib/types";
 import { createPaperChat, deletePaperChat } from "../actions";
 
 const MAX_QUESTION = 2000;
@@ -29,12 +35,14 @@ export default async function PaperChatPage(
   let chats: Chat[];
   let detail: PaperChatDetail;
   let papers: Paper[];
+  let tables: ReviewTableSummary[];
   try {
-    [project, chats, detail, papers] = await Promise.all([
+    [project, chats, detail, papers, tables] = await Promise.all([
       apiFetch<Project>(`/projects/${id}`),
       apiFetch<Chat[]>(`/projects/${id}/paper-chats`),
       apiFetch<PaperChatDetail>(`/projects/${id}/paper-chats/${chatId}`),
       apiFetch<Paper[]>(`/projects/${id}/papers`),
+      apiFetch<ReviewTableSummary[]>(`/projects/${id}/review-tables`),
     ]);
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 422))
@@ -126,6 +134,7 @@ export default async function PaperChatPage(
             initialScope={chosen ? chosen.split(",").map(Number) : null}
             initialQuestion={question}
             canAsk={canAsk}
+            tables={tables.map((t) => ({ id: t.id, name: t.name }))}
           />
         </div>
       </section>

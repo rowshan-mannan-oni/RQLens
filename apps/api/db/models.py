@@ -437,6 +437,45 @@ class Message(TimestampMixin, Base):
     trace_json: Mapped[Json | None]
 
 
+class PaperSweep(TimestampMixin, Base):
+    """A question asked of every chosen paper in turn (paper chat, "Ask each paper"). Shown in
+    the chat as the assistant message `message_id`; each paper's answer is a row of
+    `paper_sweep_answers`, filled by the worker or copied from a review table column."""
+
+    __tablename__ = "paper_sweeps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = fk("projects.id")
+    message_id: Mapped[int] = fk("messages.id")
+    question: Mapped[str] = mapped_column(Text)
+    # The question as a review column (label, instructions, kind, options), as extraction uses.
+    column_json: Mapped[Json]
+    # The table column whose values were reused: {table_id, column_key, table, label}.
+    reuse_json: Mapped[Json | None]
+    estimate_json: Mapped[Json | None]  # what was shown before running
+    created_by: Mapped[int | None] = fk("users.id", nullable=True, on_delete="SET NULL")
+
+
+class PaperSweepAnswer(Base):
+    __tablename__ = "paper_sweep_answers"
+    __table_args__ = (UniqueConstraint("sweep_id", "paper_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sweep_id: Mapped[int] = fk("paper_sweeps.id")
+    paper_id: Mapped[int] = fk("papers.id")
+    # queued | running | done | not_found | unverified | failed | cancelled
+    status: Mapped[str] = mapped_column(String(16), default="queued", server_default="queued")
+    source: Mapped[str | None] = mapped_column(String(16))  # llm | metadata | table
+    value_json: Mapped[Json | None]
+    citations_json: Mapped[Json | None]  # as review_cells.citations_json
+    confidence: Mapped[str | None] = mapped_column(String(8))
+    note: Mapped[str | None] = mapped_column(Text)
+    usage_json: Mapped[Json | None]  # AI calls, tokens and cost for this paper
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
 class Query(TimestampMixin, Base):
     __tablename__ = "queries"
 

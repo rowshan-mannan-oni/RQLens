@@ -15,12 +15,19 @@ import { useEffect, useRef, useState } from "react";
 import { readEvents } from "@/components/chat/chat-view";
 import { PaperPicker } from "@/components/literature/paper-picker";
 import { PdfReader } from "@/components/literature/pdf-reader";
+import {
+  ANSWER_KINDS,
+  SweepAnswers,
+  SweepPlan,
+} from "@/components/literature/paper-sweep";
 import type {
   Citation,
   Paper,
   PaperChatCitation,
   PaperChatMessage,
   PaperChatStatement,
+  PaperSweep,
+  SweepAnswerKind,
 } from "@/lib/types";
 
 type Event =
@@ -29,7 +36,14 @@ type Event =
   | { type: "done"; message: PaperChatMessage };
 
 type Pending = { question: string; accepted: boolean; status: string };
-type Open = { messageId: number; paperId: number; index: number };
+// A sweep answer's citations come with it; an answer's are read from the message.
+type Open = {
+  messageId: number;
+  paperId: number;
+  index: number;
+  citations?: Citation[];
+};
+type Mode = "quick" | "each";
 
 export const EXAMPLES = [
   "Which papers used a randomised design, and what were the sample sizes?",
@@ -51,6 +65,7 @@ export function PaperChat({
   initialScope,
   initialQuestion = null,
   canAsk,
+  tables = [],
 }: {
   projectId: number;
   chatId: number;
@@ -59,6 +74,7 @@ export function PaperChat({
   initialScope: number[] | null;
   initialQuestion?: string | null; // asked once on arrival, e.g. from the literature page
   canAsk: boolean;
+  tables?: { id: number; name: string }[]; // for "Add as a column"
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
@@ -73,6 +89,13 @@ export function PaperChat({
   );
   const [scope, setScope] = useState<number[] | null>(initialScope);
   const [open, setOpen] = useState<Open | null>(null);
+  // Quick answer (search the papers) or ask each paper in turn (one answer per paper).
+  const [mode, setMode] = useState<Mode>("quick");
+  const [kind, setKind] = useState<SweepAnswerKind>("text");
+  const [plan, setPlan] = useState<{
+    question: string;
+    kind: SweepAnswerKind;
+  } | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const asked = useRef(false);
@@ -177,14 +200,56 @@ export function PaperChat({
 
   function submit() {
     const q = draft.trim();
-    if (q && !pending && canAsk) void ask(q);
+    if (!q || pending || !canAsk || plan) return;
+    if (mode === "each") setPlan({ question: q, kind });
+    else void ask(q);
+  }
+
+  function sweepStarted(sweep: PaperSweep) {
+    const now = new Date().toISOString();
+    const empty = {
+      kind: null,
+      statements: [],
+      reason: null,
+      sources: [],
+      scope: null,
+      retrieval: null,
+      usage: null,
+    };
+    setMessages((m) => [
+      ...m,
+      {
+        ...empty,
+        id: -sweep.id, // the saved question's id is not needed here
+        role: "user",
+        content: sweep.question,
+        created_at: now,
+        mode: "each",
+        scope: { count: sweep.answers.length, paper_ids: scoped },
+      },
+      {
+        ...empty,
+        id: sweep.message_id,
+        role: "assistant",
+        content: "",
+        created_at: now,
+        kind: "sweep",
+        sweep,
+      },
+    ]);
+    setPlan(null);
+    setDraft("");
+    router.refresh(); // the chat title in the sidebar may have changed
   }
 
   // The reader: the clicked citation's paper, with every citation of that answer in it.
   const openMessage = open && messages.find((m) => m.id === open.messageId);
   const openPaper = open ? byId.get(open.paperId) : undefined;
-  const openCitations =
-    openMessage && open ? paperCitations(openMessage, open.paperId) : [];
+  const openCitations = open?.citations
+    ? open.citations
+    : openMessage && open
+      ? paperCitations(openMessage, open.paperId)
+      : [];
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -221,6 +286,19 @@ export function PaperChat({
         {messages.map((m) =>
           m.role === "user" ? (
             <UserBubble key={m.id} message={m} />
+          ) : m.kind === "sweep" && m.sweep ? (
+            <SweepAnswers
+              key={m.id}
+              projectId={projectId}
+              chatId={chatId}
+              initial={m.sweep}
+              papers={byId}
+              tables={tables}
+              canEdit={canAsk}
+              onCite={(paperId, citations, index) =>
+                setOpen({ messageId: m.id, paperId, index, citations })
+              }
+            />
           ) : (
             <Answer
               key={m.id}
@@ -275,6 +353,69 @@ export function PaperChat({
             submit();
           }}
         >
+          {plan && (
+            <SweepPlan
+              projectId={projectId}
+              chatId={chatId}
+              question={plan.question}
+              kind={plan.kind}
+              paperIds={scoped}
+              onStarted={sweepStarted}
+              onCancel={() => setPlan(null)}
+            />
+          )}
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+            <div
+              role="radiogroup"
+              aria-label="How to answer"
+              className="bg-surface-3 flex w-fit gap-1 rounded-lg p-0.5"
+            >
+              {(
+                [
+                  ["quick", "Quick answer"],
+                  ["each", "Ask each paper"],
+                ] as const
+              ).map(([value, text]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === value}
+                  disabled={!!pending || !!plan}
+                  onClick={() => setMode(value)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition ${
+                    mode === value
+                      ? "bg-surface text-fg shadow-xs"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+            {mode === "each" ? (
+              <label className="text-subtle flex items-center gap-1.5">
+                Answer as
+                <select
+                  value={kind}
+                  disabled={!!plan}
+                  onChange={(e) => setKind(e.target.value as SweepAnswerKind)}
+                  className="input w-auto px-2 py-1 text-xs"
+                >
+                  {(Object.keys(ANSWER_KINDS) as SweepAnswerKind[]).map((k) => (
+                    <option key={k} value={k}>
+                      {ANSWER_KINDS[k]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <span className="text-subtle">
+              {mode === "each"
+                ? "Reads every paper on its own: one answer per paper, in a table. You see the cost first."
+                : "Searches the papers and answers from the best passages."}
+            </span>
+          </div>
           <ScopeBar
             scoped={scoped}
             ready={ready}
@@ -301,6 +442,7 @@ export function PaperChat({
             <button
               disabled={
                 !!pending ||
+                !!plan ||
                 !draft.trim() ||
                 (scoped ? scoped.length === 0 : ready.length === 0)
               }
@@ -379,9 +521,11 @@ function UserBubble({ message }: { message: PaperChatMessage }) {
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1 wrap-anywhere">
       {scope && (
         <p className="text-subtle text-xs">
-          {scope.paper_ids
-            ? `Asked ${scope.count} chosen paper${scope.count === 1 ? "" : "s"}`
-            : `Asked all ${scope.count} paper${scope.count === 1 ? "" : "s"}`}
+          {message.mode === "each"
+            ? `Asked each of ${scope.count} ${scope.paper_ids ? "chosen " : ""}paper${scope.count === 1 ? "" : "s"}`
+            : scope.paper_ids
+              ? `Asked ${scope.count} chosen paper${scope.count === 1 ? "" : "s"}`
+              : `Asked all ${scope.count} paper${scope.count === 1 ? "" : "s"}`}
         </p>
       )}
       <p className="bg-brand rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f]">
