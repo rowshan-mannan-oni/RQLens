@@ -1,7 +1,8 @@
 """Background jobs for literature tables (run by the arq worker).
 
 extract_paper: fill one paper's cells in one table (all columns, or the given ones).
-extract_new_paper: after a paper is read, fill its row in every table of the project.
+extract_new_paper: fill a paper's row in every table of the project. No longer queued when a
+paper is read (tables are filled by hand, or by the AI on request); kept for queued jobs.
 
 A job only stores a cell's result if the cell was not edited or re-queued while it ran
 (`version`). Cells the user edited keep their value; the AI's answer goes to `ai_json` only.
@@ -197,6 +198,33 @@ async def extract_new_paper(ctx: dict[str, Any], paper_id: int) -> str:
     for table in tables:
         await ctx["redis"].enqueue_job("extract_paper", table.id, paper_id)
     return f"queued in {len(tables)} tables"
+
+
+def _is_empty(cell: ReviewCell | None) -> bool:
+    """No value yet and nothing on the way: never filled, or the AI failed. A value cleared by
+    the user, or one the AI looked for and did not find, counts as filled."""
+    return cell is None or (cell.source != "user" and cell.status == "failed")
+
+
+async def empty_cells(
+    session: Any, table: ReviewTable, paper_ids: Sequence[int], keys: Sequence[str] | None
+) -> dict[int, list[str]]:
+    """Per paper, the columns whose cells are empty (see `_is_empty`)."""
+    columns = [c.key for c in table_columns(table) if keys is None or c.key in keys]
+    existing = {
+        (c.paper_id, c.column_key): c
+        for c in await session.scalars(
+            select(ReviewCell).where(
+                ReviewCell.table_id == table.id, ReviewCell.paper_id.in_(paper_ids)
+            )
+        )
+    }
+    todo: dict[int, list[str]] = {}
+    for pid in paper_ids:
+        empty = [k for k in columns if _is_empty(existing.get((pid, k)))]
+        if empty:
+            todo[pid] = empty
+    return todo
 
 
 async def queue_cells(

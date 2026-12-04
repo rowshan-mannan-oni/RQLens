@@ -10,7 +10,7 @@ from sqlalchemy import delete, select
 from api.auth import CurrentUser
 from api.db.models import Paper, ResearchQuestion, ReviewCell, ReviewTable, ReviewTemplate
 from api.review import export
-from api.review.jobs import queue_cells, table_columns
+from api.review.jobs import empty_cells, queue_cells, table_columns
 from api.review.related import question_terms, related_papers
 from api.review.templates import (
     BUILTIN,
@@ -173,6 +173,8 @@ class CellReview(BaseModel):
 class RerunIn(BaseModel):
     paper_id: int | None = None
     column_key: str | None = None
+    # "Fill with AI": only cells with no value yet (never filled, or the AI failed).
+    only_empty: bool = False
 
 
 async def get_table(project: OwnedProject, table_id: int, session: Session) -> ReviewTable:
@@ -229,9 +231,10 @@ async def list_tables(project: OwnedProject, session: Session) -> list[TableSumm
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_table(
-    body: TableIn, project: OwnedProject, user: CurrentUser, session: Session, queue: Queue
+    body: TableIn, project: OwnedProject, user: CurrentUser, session: Session
 ) -> TableOut:
-    """Make a table from a template and start filling it for every paper that is ready."""
+    """Make an empty table from a template. Values are entered by hand, or by the AI when the
+    user asks for it (`rerun` with `only_empty`)."""
     template = await resolve_template(session, user.id, body.template_key)
     table = ReviewTable(
         project_id=project.id,
@@ -240,12 +243,8 @@ async def create_table(
         columns_json=[c.model_dump() for c in unique_keys(template.columns)],
     )
     session.add(table)
-    await session.flush()
-    papers = await _ready_paper_ids(session, project.id)
-    await queue_cells(session, table, papers, None)
     await session.commit()
     await session.refresh(table)
-    await _enqueue(queue, table.id, papers, None)
     return await _table_out(session, table)
 
 
@@ -280,9 +279,9 @@ async def delete_table(project: OwnedProject, table_id: int, session: Session) -
 
 @router.post("/{table_id}/columns", status_code=status.HTTP_201_CREATED)
 async def add_column(
-    project: OwnedProject, table_id: int, body: ColumnIn, session: Session, queue: Queue
+    project: OwnedProject, table_id: int, body: ColumnIn, session: Session
 ) -> TableOut:
-    """Add a column; only that column is extracted for the papers."""
+    """Add an empty column. "Fill with AI" fills it, with the table's other empty cells."""
     table = await get_table(project, table_id, session)
     columns = table_columns(table)
     if len(columns) >= MAX_COLUMNS:
@@ -295,10 +294,7 @@ async def add_column(
         new_key, n = f"{base[:60]}_{n}", n + 1
     columns.insert(position, body.column.model_copy(update={"key": new_key}))
     table.columns_json = [c.model_dump() for c in columns]
-    papers = await _ready_paper_ids(session, project.id)
-    await queue_cells(session, table, papers, [new_key])
     await session.commit()
-    await _enqueue(queue, table.id, papers, [new_key])
     return await _table_out(session, table)
 
 
@@ -370,7 +366,45 @@ async def edit_cell(
     """Set a cell by hand. Re-runs never overwrite it; the AI's answer stays in `ai_json`."""
     table = await get_table(project, table_id, session)
     cell = await _cell(session, table, cell_id)
-    value = body.value
+    _set_by_hand(cell, body.value)
+    await session.commit()
+    await session.refresh(cell)
+    return CellOut.model_validate(cell)
+
+
+@router.put("/{table_id}/papers/{paper_id}/cells/{key}")
+async def set_cell(
+    project: OwnedProject,
+    table_id: int,
+    paper_id: int,
+    key: str,
+    body: CellEdit,
+    session: Session,
+) -> CellOut:
+    """Set a paper's value for a column by hand, making the cell if the AI has not filled it."""
+    table = await get_table(project, table_id, session)
+    if key not in {c.key for c in table_columns(table)}:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Column not found")
+    paper = await session.get(Paper, paper_id)
+    if paper is None or paper.project_id != project.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Paper not found")
+    cell = await session.scalar(
+        select(ReviewCell).where(
+            ReviewCell.table_id == table.id,
+            ReviewCell.paper_id == paper_id,
+            ReviewCell.column_key == key,
+        )
+    )
+    if cell is None:
+        cell = ReviewCell(table_id=table.id, paper_id=paper_id, column_key=key, version=0)
+        session.add(cell)
+    _set_by_hand(cell, body.value)
+    await session.commit()
+    await session.refresh(cell)
+    return CellOut.model_validate(cell)
+
+
+def _set_by_hand(cell: ReviewCell, value: str | float | list[str] | None) -> None:
     if isinstance(value, str):
         value = value.strip() or None
     if isinstance(value, list):
@@ -381,10 +415,7 @@ async def edit_cell(
     cell.status = "done" if value is not None else "not_found"
     cell.note = None if value is not None else "Cleared by you."
     cell.review = None
-    cell.version += 1  # a running job must not overwrite the edit
-    await session.commit()
-    await session.refresh(cell)
-    return CellOut.model_validate(cell)
+    cell.version = (cell.version or 0) + 1  # a running job must not overwrite the edit
 
 
 @router.post("/{table_id}/cells/{cell_id}/revert")
@@ -429,6 +460,7 @@ async def rerun(
 ) -> dict[str, int]:
     """Re-extract a cell (paper and column), a paper's row, a column, or the whole table.
     Cells you edited keep your value; a single-cell re-run refreshes the AI's answer beside it.
+    With `only_empty`, fill just the cells that have no value yet ("Fill with AI").
     """
     table = await get_table(project, table_id, session)
     papers = await _ready_paper_ids(session, project.id)
@@ -441,6 +473,15 @@ async def rerun(
         if body.column_key not in {c.key for c in table_columns(table)}:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Column not found")
         keys = [body.column_key]
+    if body.only_empty:
+        todo = await empty_cells(session, table, papers, keys)
+        n = 0
+        for pid, paper_keys in todo.items():
+            n += await queue_cells(session, table, [pid], paper_keys)
+        await session.commit()
+        for pid, paper_keys in todo.items():
+            await _enqueue(queue, table.id, [pid], paper_keys)
+        return {"cells": n, "papers": len(todo)}
     single = body.paper_id is not None and body.column_key is not None
     n = await queue_cells(session, table, papers, keys, include_user=single)
     await session.commit()

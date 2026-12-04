@@ -56,8 +56,8 @@ async def parse_paper(ctx: dict[str, Any], paper_id: int) -> str:
         await session.commit()
         status = paper.status
 
-    if status == "ready":
-        await ctx["redis"].enqueue_job("extract_new_paper", paper_id)
+    # Literature tables are filled by hand; the AI fills a new paper's row only when asked
+    # ("Fill with AI" on the table or the paper).
     return status
 
 
