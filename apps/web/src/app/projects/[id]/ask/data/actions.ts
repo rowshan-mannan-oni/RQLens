@@ -24,7 +24,7 @@ async function newChat(projectId: number): Promise<Chat> {
 
 export async function createChat(projectId: number) {
   const chat = await newChat(projectId);
-  redirect(`/projects/${projectId}/chat/${chat.id}`);
+  redirect(`/projects/${projectId}/ask/data/${chat.id}`);
 }
 
 /** Start the first chat from "Ask about this" on a phone, keeping the item for it. */
@@ -33,7 +33,7 @@ export async function createChatAbout(projectId: number, query: string) {
   // Parsed again rather than trusted: only a well-formed item goes into the address.
   const about = aboutFromParams(Object.fromEntries(new URLSearchParams(query)));
   const suffix = about ? `?${aboutToParams(about)}` : "";
-  redirect(`/projects/${projectId}/chat/${chat.id}${suffix}`);
+  redirect(`/projects/${projectId}/ask/data/${chat.id}${suffix}`);
 }
 
 export async function deleteChat(
@@ -52,6 +52,6 @@ export async function deleteChat(
       return { error: `Could not delete (${e.status}).` };
     throw e;
   }
-  revalidatePath(`/projects/${projectId}/chat`);
-  redirect(`/projects/${projectId}/chat`);
+  revalidatePath(`/projects/${projectId}/ask/data`);
+  redirect(`/projects/${projectId}/ask/data`);
 }

@@ -636,7 +636,7 @@ function AddAsColumn({
             <p className="text-muted text-sm">
               There is no review table yet. Create one on the{" "}
               <Link href={`/projects/${projectId}/literature`} className="link">
-                Literature page
+                Papers tab
               </Link>
               , then add these answers to it.
             </p>

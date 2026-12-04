@@ -21,7 +21,7 @@ import type {
   TableProgress,
 } from "@/lib/types";
 import { createTable } from "./actions";
-import { askPapers } from "./chat/actions";
+import { askPapers } from "../ask/papers/actions";
 
 export default async function LiteraturePage(
   props: PageProps<"/projects/[id]/literature">,

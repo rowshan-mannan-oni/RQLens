@@ -167,7 +167,7 @@ export function PaperList({
           <div className="flex items-center gap-2">
             {active && askable.length > 0 && (
               <Link
-                href={`/projects/${projectId}/literature/chat?papers=${askable.join(",")}`}
+                href={`/projects/${projectId}/ask/papers?papers=${askable.join(",")}`}
                 className="btn btn-secondary btn-sm"
                 title="Ask a question of just these papers"
               >

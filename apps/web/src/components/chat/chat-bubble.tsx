@@ -39,7 +39,8 @@ export function ChatBubble({
   const router = useRouter();
   const pathname = usePathname();
   const base = `/projects/${projectId}`;
-  const onChatPage = pathname.startsWith(`${base}/chat`);
+  // Inside "Ask AI" the chats have the whole page; the bubble would only repeat them.
+  const onChatPage = pathname.startsWith(`${base}/ask`);
 
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -139,7 +140,7 @@ export function ChatBubble({
 
   async function askAbout(item: ChatAbout) {
     if (!window.matchMedia(WIDE).matches) {
-      router.push(`${base}/chat?${aboutToParams(item)}`);
+      router.push(`${base}/ask/data?${aboutToParams(item)}`);
       return;
     }
     setOpen(true);
@@ -173,8 +174,8 @@ export function ChatBubble({
           <div aria-hidden className="h-16" />
           {/* Phones: the chat page already fits the screen. */}
           <Link
-            href={`${base}/chat`}
-            aria-label="Open chat"
+            href={`${base}/ask/data`}
+            aria-label="Ask about your data"
             className="btn btn-primary shadow-pop fixed right-5 bottom-5 z-40 h-12 w-12 rounded-full p-0 md:hidden"
           >
             <MessagesSquare className="h-5 w-5" aria-hidden />
@@ -183,7 +184,8 @@ export function ChatBubble({
             ref={bubble}
             type="button"
             onClick={shown ? closePanel : openPanel}
-            aria-label={shown ? "Close chat" : "Open chat"}
+            aria-label={shown ? "Close" : "Ask about your data"}
+            title="Ask about your data"
             aria-expanded={shown}
             aria-controls="chat-panel"
             className={`btn btn-primary shadow-pop fixed right-6 bottom-6 z-40 hidden h-12 w-12 rounded-full p-0 md:inline-flex ${shown ? "md:hidden" : ""}`}
@@ -206,7 +208,7 @@ export function ChatBubble({
         id="chat-panel"
         ref={panel}
         tabIndex={-1}
-        aria-label="Chat"
+        aria-label="Ask about your data"
         inert={!shown}
         onKeyDown={(e) => e.key === "Escape" && closePanel()}
         className={`border-line bg-surface shadow-pop fixed inset-y-0 right-0 z-40 flex w-[min(420px,100vw)] flex-col border-l transition-[translate,visibility] duration-200 outline-none ${shown ? "visible translate-x-0" : "invisible translate-x-full max-md:hidden"}`}
@@ -218,7 +220,7 @@ export function ChatBubble({
               value={detail.chat.id}
               onChange={(e) => void load(Number(e.target.value))}
               disabled={busy || loading}
-              aria-label="Chat"
+              aria-label="Data chat"
               className="hover:bg-surface-3 min-w-0 flex-1 truncate rounded-md bg-transparent px-1 py-1 text-sm font-semibold outline-none focus-visible:ring-4 focus-visible:ring-(--ring)"
             >
               {loaded.chats.map((c) => (
@@ -229,7 +231,7 @@ export function ChatBubble({
             </select>
           ) : (
             <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
-              Chat
+              Ask about your data
             </h2>
           )}
           {loading && (
@@ -249,7 +251,9 @@ export function ChatBubble({
             <span className="sr-only">New chat</span>
           </button>
           <Link
-            href={detail ? `${base}/chat/${detail.chat.id}` : `${base}/chat`}
+            href={
+              detail ? `${base}/ask/data/${detail.chat.id}` : `${base}/ask/data`
+            }
             onClick={() => setOpen(false)}
             className="btn btn-sm btn-ghost"
             title="Open full view"

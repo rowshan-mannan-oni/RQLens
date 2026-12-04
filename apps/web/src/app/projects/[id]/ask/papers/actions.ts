@@ -13,7 +13,7 @@ async function requireUser() {
   if (!session?.user) throw new Error("Unauthorized");
 }
 
-const base = (projectId: number) => `/projects/${projectId}/literature/chat`;
+const base = (projectId: number) => `/projects/${projectId}/ask/papers`;
 
 /** Only a comma-separated list of ids goes into the address. */
 function papersSuffix(papers: string | null): string {
