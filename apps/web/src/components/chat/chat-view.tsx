@@ -268,6 +268,7 @@ export function ChatView({
               text={m.content}
               about={m.about}
               papers={m.paper_scope?.count ?? null}
+              askedBy={m.asked_by}
             />
           ) : (
             <AssistantMessage key={m.id} message={m} projectId={projectId} />
@@ -451,22 +452,28 @@ function UserBubble({
   text,
   about,
   papers,
+  askedBy,
   muted,
 }: {
   text: string;
   about?: ChatAbout | null;
   papers?: number | null; // papers chosen for the question
+  askedBy?: string | null; // someone else, in a shared chat
   muted?: boolean;
 }) {
   return (
     <div
       className={`ml-auto flex max-w-[85%] flex-col items-end gap-1 wrap-anywhere ${muted ? "opacity-70" : ""}`}
     >
-      {(about || papers) && (
+      {(about || papers || askedBy) && (
         <p className="text-subtle max-w-full truncate text-xs">
-          {about && `About ${about.label}`}
-          {about && papers ? " · " : ""}
-          {papers ? `With ${papers} paper${papers === 1 ? "" : "s"}` : ""}
+          {[
+            askedBy && `Asked by ${askedBy}`,
+            about && `About ${about.label}`,
+            papers && `With ${papers} paper${papers === 1 ? "" : "s"}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </p>
       )}
       <p className="bg-brand rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f]">

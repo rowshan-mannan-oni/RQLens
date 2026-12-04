@@ -234,7 +234,15 @@ export type DatasetProfile = {
   columns: Column[];
 };
 
-export type Chat = { id: number; title: string; created_at: string };
+export type Chat = {
+  id: number;
+  title: string;
+  created_at: string;
+  shared: boolean; // seen by everyone in the project; otherwise only by whoever started it
+  mine: boolean;
+  can_manage: boolean; // may share, rename or delete it (its owner, or the project's)
+  started_by: string | null; // email, when someone else started it
+};
 
 export type ChartSpec = {
   id: number;
@@ -292,6 +300,7 @@ export type ChatMessage = {
   about?: ChatAbout | null; // user messages asked from an item
   paper_citations?: ChatPaperCitation[]; // passages of the project's papers the answer cites
   paper_scope?: { count: number } | null; // user messages: papers chosen for the question
+  asked_by?: string | null; // user messages someone else asked (shared chats)
 };
 
 /** A paper passage a data-chat answer cites as [R1], its quote checked against the paper. */
@@ -795,6 +804,7 @@ export type PaperChatMessage = {
   usage: { calls: number; cost_usd: number } | null;
   mode?: "each" | null; // user messages asked of each paper in turn
   sweep?: PaperSweep | null; // assistant messages of kind "sweep"
+  asked_by?: string | null; // user messages someone else asked (shared chats)
 };
 
 /** "Ask each paper": the kind of answer wanted. */

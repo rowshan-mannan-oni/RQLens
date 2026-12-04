@@ -4,6 +4,8 @@ import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { AskSwitch } from "@/components/ask/ask-switch";
+import { ChatExport } from "@/components/ask/chat-export";
+import { ChatListMark, ChatShare } from "@/components/ask/chat-share";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PaperChat } from "@/components/literature/paper-chat";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -80,6 +82,7 @@ export default async function PaperChatPage(
                     aria-hidden
                   />
                   <span className="truncate">{c.title}</span>
+                  <ChatListMark chat={c} />
                 </Link>
               </li>
             ))}
@@ -102,22 +105,35 @@ export default async function PaperChatPage(
               </span>
             </p>
           </div>
-          {canAsk && (
-            <ConfirmDialog
-              triggerLabel={
-                <>
-                  <Trash2 className="h-3.5 w-3.5" aria-hidden />
-                  <span className="sr-only sm:not-sr-only">Delete</span>
-                </>
-              }
-              triggerClassName="btn btn-sm btn-ghost"
-              title={`Delete the chat “${detail.chat.title}”?`}
-              confirmLabel="Delete chat"
-              action={deletePaperChat.bind(null, project.id, detail.chat.id)}
-            >
-              <p>The questions and answers in this chat are removed.</p>
-            </ConfirmDialog>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {detail.messages.some((m) => m.role === "assistant") && (
+              <ChatExport projectId={project.id} chatId={detail.chat.id} />
+            )}
+            <ChatShare
+              projectId={project.id}
+              kind="papers"
+              chat={detail.chat}
+            />
+            {detail.chat.can_manage && (
+              <ConfirmDialog
+                triggerLabel={
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    <span className="sr-only sm:not-sr-only">Delete</span>
+                  </>
+                }
+                triggerClassName="btn btn-sm btn-ghost"
+                title={`Delete the chat “${detail.chat.title}”?`}
+                confirmLabel="Delete chat"
+                action={deletePaperChat.bind(null, project.id, detail.chat.id)}
+              >
+                <p>
+                  The questions and answers in this chat are removed
+                  {detail.chat.shared ? ", for everyone in the project" : ""}.
+                </p>
+              </ConfirmDialog>
+            )}
+          </div>
         </header>
         <div className="flex min-h-0 flex-1 flex-col p-5">
           <PaperChat

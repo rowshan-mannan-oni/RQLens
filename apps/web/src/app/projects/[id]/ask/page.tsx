@@ -11,6 +11,7 @@ import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { auth } from "@/auth";
+import { ChatListMark } from "@/components/ask/chat-share";
 import { ApiError, apiFetch } from "@/lib/api";
 import { formatInt } from "@/lib/format";
 import type { Chat, Dataset, Paper, Project } from "@/lib/types";
@@ -60,7 +61,8 @@ export default async function AskPage(props: PageProps<"/projects/[id]/ask">) {
         <h2 className="text-xl font-semibold tracking-tight">Ask AI</h2>
         <p className="lead mt-1">
           Choose what the AI should answer from. Each answer shows what it rests
-          on, so you can check it.
+          on, so you can check it. A new chat is private until you share it with
+          the project.
         </p>
       </div>
 
@@ -134,6 +136,12 @@ export default async function AskPage(props: PageProps<"/projects/[id]/ask">) {
                     aria-hidden
                   />
                   <span className="min-w-0 flex-1 truncate">{c.title}</span>
+                  {c.started_by && (
+                    <span className="text-subtle hidden shrink-0 text-xs sm:inline">
+                      by {c.started_by}
+                    </span>
+                  )}
+                  <ChatListMark chat={c} />
                   <span className="bg-surface-3 text-muted shrink-0 rounded-full px-2 py-0.5 text-xs">
                     {c.kind === "data" ? "Data" : "Papers"}
                   </span>

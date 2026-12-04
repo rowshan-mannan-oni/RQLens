@@ -14,7 +14,7 @@ from typing import Any
 from arq import ArqRedis
 from fastapi import APIRouter, HTTPException, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,11 +23,23 @@ from api.agent.context import load_project_context
 from api.agent.loop import Event, Outcome, run_agent
 from api.agent.papers import database_search, ready_papers
 from api.agent.tools import ProjectContext, ToolBox, ToolError
-from api.db.models import Chat, Message, Query
+from api.auth import CurrentUser
+from api.db.models import Message, Query
 from api.db.session import get_sessionmaker
 from api.limits import WithinAIBudget
 from api.llm.client import LLMClient
 from api.llm.project import project_llm
+from api.routes.chat_access import (
+    ChatOut,
+    ChatPatch,
+    askers,
+    chat_out,
+    list_visible,
+    new_chat,
+    patch_chat,
+    require_manage,
+    visible_chat,
+)
 from api.routes.deps import OwnedProject, Queue, Session
 from api.routes.query import execute_logged
 from api.semantic.column_retrieval import ColumnRetriever
@@ -39,14 +51,6 @@ log = logging.getLogger(__name__)
 
 NEW_CHAT_TITLE = "New chat"
 _running: set[asyncio.Task[None]] = set()
-
-
-class ChatOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    title: str
-    created_at: datetime
 
 
 class ChatIn(BaseModel):
@@ -94,6 +98,7 @@ class MessageOut(BaseModel):
     paper_scope: dict[str, Any] | None = None  # user messages: {"count": n} papers chosen
     # Passages of the project's papers the answer cites, each quote checked against the paper.
     paper_citations: list[dict[str, Any]] = []
+    asked_by: str | None = None  # user messages someone else asked (shared chats)
 
 
 class ChatDetail(BaseModel):
@@ -102,49 +107,55 @@ class ChatDetail(BaseModel):
 
 
 @router.get("")
-async def list_chats(project: OwnedProject, session: Session) -> list[ChatOut]:
-    rows = await session.scalars(
-        select(Chat)
-        .where(Chat.project_id == project.id, Chat.kind == "data")
-        .order_by(Chat.id.desc())
-    )
-    return [ChatOut.model_validate(c) for c in rows]
+async def list_chats(project: OwnedProject, user: CurrentUser, session: Session) -> list[ChatOut]:
+    """The user's own chats and those shared with the project."""
+    return await list_visible(session, project, "data", user)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_chat(body: ChatIn, project: OwnedProject, session: Session) -> ChatOut:
-    chat = Chat(project_id=project.id, title=(body.title or "").strip() or NEW_CHAT_TITLE)
+async def create_chat(
+    body: ChatIn, project: OwnedProject, user: CurrentUser, session: Session
+) -> ChatOut:
+    chat = new_chat(project, user, "data", (body.title or "").strip() or NEW_CHAT_TITLE)
     session.add(chat)
     await session.commit()
     await session.refresh(chat)
-    return ChatOut.model_validate(chat)
-
-
-async def _owned_chat(chat_id: int, project_id: int, session: AsyncSession) -> Chat:
-    chat = await session.get(Chat, chat_id)
-    if chat is None or chat.project_id != project_id or chat.kind != "data":
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
-    return chat
+    return await chat_out(session, chat, project, user)
 
 
 @router.get("/{chat_id}")
-async def get_chat(chat_id: int, project: OwnedProject, session: Session) -> ChatDetail:
-    chat = await _owned_chat(chat_id, project.id, session)
+async def get_chat(
+    chat_id: int, project: OwnedProject, user: CurrentUser, session: Session
+) -> ChatDetail:
+    chat = await visible_chat(session, chat_id, project.id, "data", user)
     messages = (
         await session.scalars(
             select(Message).where(Message.chat_id == chat.id).order_by(Message.id)
         )
     ).all()
     queries = await _queries_by_message(session, [m.id for m in messages])
+    asked_by = await askers(session, messages, user)
     return ChatDetail(
-        chat=ChatOut.model_validate(chat),
-        messages=[_message_out(m, queries.get(m.id, [])) for m in messages],
+        chat=await chat_out(session, chat, project, user),
+        messages=[_message_out(m, queries.get(m.id, []), asked_by.get(m.id)) for m in messages],
     )
 
 
+@router.patch("/{chat_id}")
+async def update_chat(
+    chat_id: int, body: ChatPatch, project: OwnedProject, user: CurrentUser, session: Session
+) -> ChatOut:
+    """Rename a chat, or share it with the project (or make it private again)."""
+    chat = await visible_chat(session, chat_id, project.id, "data", user)
+    return await patch_chat(session, chat, body, project, user)
+
+
 @router.delete("/{chat_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_chat(chat_id: int, project: OwnedProject, session: Session) -> None:
-    chat = await _owned_chat(chat_id, project.id, session)
+async def delete_chat(
+    chat_id: int, project: OwnedProject, user: CurrentUser, session: Session
+) -> None:
+    chat = await visible_chat(session, chat_id, project.id, "data", user)
+    require_manage(chat, project, user)
     await session.delete(chat)
     await session.commit()
 
@@ -154,11 +165,12 @@ async def ask(
     chat_id: int,
     body: QuestionIn,
     project: OwnedProject,
+    user: CurrentUser,
     session: Session,
     queue: Queue,
     _: WithinAIBudget,
 ) -> StreamingResponse:
-    chat = await _owned_chat(chat_id, project.id, session)
+    chat = await visible_chat(session, chat_id, project.id, "data", user)
     about = await resolve(session, project.id, body.about) if body.about else None
     ctx = await load_project_context(session, project)
     if not ctx.tables:
@@ -196,7 +208,9 @@ async def ask(
         asked["about"] = about.to_json()
     if paper_ids:
         asked["papers"] = {"count": len(paper_ids), "paper_ids": paper_ids}
-    user_message = Message(chat_id=chat.id, role="user", content=question, trace_json=asked or None)
+    user_message = Message(
+        chat_id=chat.id, role="user", content=question, trace_json=asked or None, user_id=user.id
+    )
     reply = Message(chat_id=chat.id, role="assistant", content="", trace_json={"kind": "pending"})
     session.add_all([user_message, reply])
     await session.commit()
@@ -336,10 +350,11 @@ async def _queries_by_message(
     return out
 
 
-def _message_out(m: Message, queries: list[QueryOut]) -> MessageOut:
+def _message_out(m: Message, queries: list[QueryOut], asked_by: str | None = None) -> MessageOut:
     trace = m.trace_json or {}
     return MessageOut(
         id=m.id,
+        asked_by=asked_by,
         role=m.role,
         content=m.content,
         created_at=m.created_at,

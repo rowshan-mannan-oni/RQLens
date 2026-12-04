@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import CurrentUser
 from api.config import get_settings
-from api.db.models import Chat, Message, PaperSweep, PaperSweepAnswer, ReviewCell, ReviewTable
+from api.db.models import Chat, Message, PaperSweep, PaperSweepAnswer, ReviewCell, ReviewTable, User
 from api.limits import enforce_ai_budget
 from api.llm.project import project_llm
 from api.papers import retrieval
@@ -31,6 +31,7 @@ from api.papers.sweep import (
 )
 from api.review.jobs import table_columns
 from api.review.templates import TemplateColumn, slug
+from api.routes.chat_access import visible_chat
 from api.routes.deps import OwnedProject, Queue, Session
 
 router = APIRouter(
@@ -96,11 +97,8 @@ class ColumnOut(BaseModel):
     filled: int
 
 
-async def _chat(session: AsyncSession, project_id: int, chat_id: int) -> Chat:
-    chat = await session.get(Chat, chat_id)
-    if chat is None or chat.project_id != project_id or chat.kind != "papers":
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
-    return chat
+async def _chat(session: AsyncSession, project_id: int, chat_id: int, user: User) -> Chat:
+    return await visible_chat(session, chat_id, project_id, "papers", user)
 
 
 async def _plan(
@@ -160,10 +158,10 @@ async def _estimate(
 
 @router.post("/estimate")
 async def estimate_sweep(
-    chat_id: int, body: SweepIn, project: OwnedProject, session: Session
+    chat_id: int, body: SweepIn, project: OwnedProject, user: CurrentUser, session: Session
 ) -> EstimateOut:
     """What a sweep would do, before it runs: papers, reused answers, tokens and cost."""
-    await _chat(session, project.id, chat_id)
+    await _chat(session, project.id, chat_id, user)
     out, *_ = await _estimate(session, project.id, body)
     return out
 
@@ -177,7 +175,7 @@ async def start_sweep(
     session: Session,
     queue: Queue,
 ) -> SweepOut:
-    chat = await _chat(session, project.id, chat_id)
+    chat = await _chat(session, project.id, chat_id, user)
     out, ask, cells, reuse = await _estimate(session, project.id, body)
     if ask:
         if out.message:
@@ -195,6 +193,7 @@ async def start_sweep(
             role="user",
             content=question,
             trace_json={"scope": scope, "mode": "each"},
+            user_id=user.id,
         )
     )
     reply = Message(chat_id=chat.id, role="assistant", content="", trace_json={"kind": "sweep"})
@@ -226,8 +225,10 @@ async def start_sweep(
     return await sweep_out(session, sweep)
 
 
-async def _sweep(session: AsyncSession, project_id: int, chat_id: int, sweep_id: int) -> PaperSweep:
-    await _chat(session, project_id, chat_id)
+async def _sweep(
+    session: AsyncSession, project_id: int, chat_id: int, sweep_id: int, user: User
+) -> PaperSweep:
+    await _chat(session, project_id, chat_id, user)
     sweep = await session.get(PaperSweep, sweep_id)
     message = await session.get(Message, sweep.message_id) if sweep else None
     if sweep is None or sweep.project_id != project_id or message is None:
@@ -239,17 +240,17 @@ async def _sweep(session: AsyncSession, project_id: int, chat_id: int, sweep_id:
 
 @router.get("/{sweep_id}")
 async def get_sweep(
-    chat_id: int, sweep_id: int, project: OwnedProject, session: Session
+    chat_id: int, sweep_id: int, project: OwnedProject, user: CurrentUser, session: Session
 ) -> SweepOut:
-    return await sweep_out(session, await _sweep(session, project.id, chat_id, sweep_id))
+    return await sweep_out(session, await _sweep(session, project.id, chat_id, sweep_id, user))
 
 
 @router.post("/{sweep_id}/cancel")
 async def cancel_sweep(
-    chat_id: int, sweep_id: int, project: OwnedProject, session: Session
+    chat_id: int, sweep_id: int, project: OwnedProject, user: CurrentUser, session: Session
 ) -> SweepOut:
     """Stop asking: papers not yet started are skipped; those being read still finish."""
-    sweep = await _sweep(session, project.id, chat_id, sweep_id)
+    sweep = await _sweep(session, project.id, chat_id, sweep_id, user)
     await session.execute(
         update(PaperSweepAnswer)
         .where(PaperSweepAnswer.sweep_id == sweep.id, PaperSweepAnswer.status == "queued")
@@ -270,7 +271,7 @@ async def add_as_column(
 ) -> ColumnOut:
     """Add the answers to a review table as a new column, with their citations. Papers
     without an answer get an empty cell; the column can be filled or re-run like any other."""
-    sweep = await _sweep(session, project.id, chat_id, sweep_id)
+    sweep = await _sweep(session, project.id, chat_id, sweep_id, user)
     table = await session.get(ReviewTable, body.table_id)
     if table is None or table.project_id != project.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Table not found")
