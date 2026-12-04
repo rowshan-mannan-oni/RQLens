@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { auth } from "@/auth";
+import { ChatBubble } from "@/components/chat/chat-bubble";
 import { ShareDialog } from "@/components/sharing/share-dialog";
 import { ProjectTabs } from "@/components/shell/project-tabs";
 import { ApiError, apiFetch } from "@/lib/api";
@@ -70,6 +71,7 @@ export default async function ProjectLayout({
         className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
       >
         {children}
+        <ChatBubble projectId={project.id} />
       </div>
     </>
   );
