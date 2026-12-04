@@ -14,12 +14,11 @@ import {
 import Link from "next/link";
 
 import { AutoRefresh } from "@/components/auto-refresh";
-import { ConfirmDialog } from "@/components/confirm-dialog";
 import { DatasetList } from "@/components/dataset-list";
 import { UploadForm } from "@/components/upload-form";
 import { apiFetch } from "@/lib/api";
 import { formatInt, formatPct } from "@/lib/format";
-import { deleteProject, setShareSamples } from "./actions";
+import { setShareSamples } from "./actions";
 import type {
   Dataset,
   Insights,
@@ -294,30 +293,6 @@ export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
                 : "Share example values"}
             </button>
           </form>
-
-          {project.role === "owner" && (
-            <div className="card-muted flex flex-col gap-2 p-4">
-              <h2 className="text-sm font-semibold">Delete project</h2>
-              <p className="text-muted text-xs">
-                Removes every dataset, upload, profile, query log and AI call
-                log in this project.
-              </p>
-              <ConfirmDialog
-                triggerLabel="Delete project"
-                triggerClassName="btn btn-sm btn-danger self-start"
-                title={`Delete the project “${project.title}”?`}
-                confirmLabel="Delete project"
-                action={deleteProject.bind(null, project.id)}
-              >
-                <p>
-                  This permanently removes all {datasets.length} dataset
-                  {datasets.length === 1 ? "" : "s"}, uploaded files, profiles,
-                  descriptions, query logs and AI call logs in this project.
-                </p>
-                <p className="mt-2 font-medium">This cannot be undone.</p>
-              </ConfirmDialog>
-            </div>
-          )}
         </aside>
       </div>
     </div>

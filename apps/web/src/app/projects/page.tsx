@@ -85,6 +85,7 @@ export default async function ProjectsPage() {
                     triggerClassName="btn btn-sm btn-ghost"
                     title={`Delete the project “${p.title}”?`}
                     confirmLabel="Delete project"
+                    typeToConfirm={p.title}
                     action={deleteProject.bind(null, p.id)}
                   >
                     <p>
