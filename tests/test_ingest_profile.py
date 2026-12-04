@@ -9,6 +9,7 @@ import pytest
 from api.ingest.loader import load_csv
 from api.ingest.names import sanitize_identifier
 from api.profiler.tables import DatasetProfile, profile_table
+from api.profiler.warnings import period_label
 
 SURVEY = """\
 respondent_id;Age (yrs);Gender;Income;Joined;Score;zip
@@ -101,6 +102,25 @@ def test_datetime_profile(survey: DatasetProfile) -> None:
     assert len(joined["counts"]) == 11  # 2024-01-01 .. 2024-03-11
     assert joined["empty_periods"] == 1  # week of 2024-02-05
     assert "date_gaps" in codes(survey, "joined")
+    gap = next(w for w in survey.warnings if w["code"] == "date_gaps")
+    assert gap["message"].startswith(
+        "'Joined' has no rows in 1 of the 11 weeks from 2024-01-01 to 2024-03-11. "
+        "The 'Rows per week' chart shows where the gaps are."
+    )
+
+
+@pytest.mark.parametrize(
+    ("period", "label"),
+    [
+        ("month", "Jan 2004"),
+        ("quarter", "Q1 2004"),
+        ("year", "2004"),
+        ("week", "2004-01-05"),
+        ("day", "2004-01-05"),
+    ],
+)
+def test_period_label(period: str, label: str) -> None:
+    assert period_label("2004-01-05", period) == label
 
 
 def test_text_column_with_stray_value_is_retyped(tmp_path: Path) -> None:
