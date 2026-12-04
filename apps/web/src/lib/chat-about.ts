@@ -2,6 +2,9 @@ import type { ChatAbout } from "@/lib/types";
 
 const KINDS: ChatAbout["kind"][] = ["dataset", "column", "insight", "rq"];
 
+/** The URL parameters that carry the item. */
+export const ABOUT_PARAMS = ["about", "about_label"] as const;
+
 /**
  * The item a question is asked from, in the chat page's URL (used on phones, where "Ask
  * about this" opens the chat page): `about=column:12:creation_date&about_label=…`. Column

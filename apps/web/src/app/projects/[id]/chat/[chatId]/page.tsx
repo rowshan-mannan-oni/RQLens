@@ -111,6 +111,7 @@ export default async function ChatPage(
             chatId={detail.chat.id}
             initialMessages={detail.messages}
             initialAbout={about}
+            aboutInUrl={about !== null}
           />
         </div>
       </section>

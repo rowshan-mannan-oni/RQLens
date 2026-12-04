@@ -4,7 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { ApiError, apiFetch } from "@/lib/api";
 import { aboutFromParams, aboutToParams } from "@/lib/chat-about";
-import { createChat } from "./actions";
+import { createChat, createChatAbout } from "./actions";
 import type { Chat, Project } from "@/lib/types";
 
 /** Opens the most recent chat, or offers to start the first one. */
@@ -44,7 +44,20 @@ export default async function ChatIndexPage(
         Ask questions about the datasets in this project. The assistant answers
         by running read-only queries and statistical tests, and shows each one.
       </p>
-      <form action={createChat.bind(null, project.id)} className="mt-2">
+      {about && (
+        <p className="bg-brand-soft text-brand-fg max-w-full truncate rounded-full px-3 py-0.5 text-xs">
+          Your first question will be about{" "}
+          <span className="font-medium">{about.label}</span>
+        </p>
+      )}
+      <form
+        action={
+          about
+            ? createChatAbout.bind(null, project.id, aboutToParams(about))
+            : createChat.bind(null, project.id)
+        }
+        className="mt-2"
+      >
         <button className="btn btn-primary">
           <Plus className="h-4 w-4" aria-hidden />
           Start a chat

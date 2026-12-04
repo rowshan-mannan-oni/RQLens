@@ -8,6 +8,7 @@ import {
   AssistantMessage,
   StepLine,
 } from "@/components/chat/assistant-message";
+import { ABOUT_PARAMS } from "@/lib/chat-about";
 import type { AgentStep, ChatAbout, ChatEvent, ChatMessage } from "@/lib/types";
 
 const EXAMPLES = [
@@ -53,6 +54,7 @@ export function ChatView({
   chatId,
   initialMessages,
   initialAbout = null,
+  aboutInUrl = false,
   onAboutChange,
   onBusyChange,
   onAnswered,
@@ -62,6 +64,9 @@ export function ChatView({
   initialMessages: ChatMessage[];
   /** The item the next question is asked from, shown above the question box. */
   initialAbout?: ChatAbout | null;
+  /** The item came from the page address (the chat page on phones); drop it from there once
+   * it is used or removed, so reloading the page does not attach it again. */
+  aboutInUrl?: boolean;
   /** Called with null once the item is sent with a question or removed. */
   onAboutChange?: (about: ChatAbout | null) => void;
   /** Called with true when a question is sent and false when the answer (or an error) is in. */
@@ -79,6 +84,11 @@ export function ChatView({
   function clearAbout() {
     setAbout(null);
     onAboutChange?.(null);
+    if (aboutInUrl) {
+      const url = new URL(window.location.href);
+      for (const key of ABOUT_PARAMS) url.searchParams.delete(key);
+      window.history.replaceState(null, "", url.pathname + url.search);
+    }
   }
   const list = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);

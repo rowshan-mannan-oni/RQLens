@@ -169,6 +169,8 @@ export function ChatBubble({
       {children}
       {!onChatPage && (
         <>
+          {/* Room below the page, so its last lines can scroll up past the bubble. */}
+          <div aria-hidden className="h-16" />
           {/* Phones: the chat page already fits the screen. */}
           <Link
             href={`${base}/chat`}
@@ -207,7 +209,7 @@ export function ChatBubble({
         aria-label="Chat"
         inert={!shown}
         onKeyDown={(e) => e.key === "Escape" && closePanel()}
-        className={`border-line bg-surface shadow-pop fixed inset-y-0 right-0 z-40 flex w-[min(420px,100vw)] flex-col border-l transition-[translate,visibility] duration-200 outline-none ${shown ? "visible translate-x-0" : "invisible translate-x-full"}`}
+        className={`border-line bg-surface shadow-pop fixed inset-y-0 right-0 z-40 flex w-[min(420px,100vw)] flex-col border-l transition-[translate,visibility] duration-200 outline-none ${shown ? "visible translate-x-0" : "invisible translate-x-full max-md:hidden"}`}
       >
         <header className="border-line flex items-center gap-2 border-b px-4 py-3">
           <MessagesSquare className="text-brand h-4 w-4 shrink-0" aria-hidden />

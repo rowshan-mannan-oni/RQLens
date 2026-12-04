@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import type { ActionState } from "@/components/confirm-dialog";
 import { ApiError, apiFetch } from "@/lib/api";
+import { aboutFromParams, aboutToParams } from "@/lib/chat-about";
 import type { Chat } from "@/lib/types";
 
 async function requireUser() {
@@ -13,13 +14,26 @@ async function requireUser() {
   if (!session?.user) throw new Error("Unauthorized");
 }
 
-export async function createChat(projectId: number) {
+async function newChat(projectId: number): Promise<Chat> {
   await requireUser();
-  const chat = await apiFetch<Chat>(`/projects/${projectId}/chats`, {
+  return apiFetch<Chat>(`/projects/${projectId}/chats`, {
     method: "POST",
     body: JSON.stringify({}),
   });
+}
+
+export async function createChat(projectId: number) {
+  const chat = await newChat(projectId);
   redirect(`/projects/${projectId}/chat/${chat.id}`);
+}
+
+/** Start the first chat from "Ask about this" on a phone, keeping the item for it. */
+export async function createChatAbout(projectId: number, query: string) {
+  const chat = await newChat(projectId);
+  // Parsed again rather than trusted: only a well-formed item goes into the address.
+  const about = aboutFromParams(Object.fromEntries(new URLSearchParams(query)));
+  const suffix = about ? `?${aboutToParams(about)}` : "";
+  redirect(`/projects/${projectId}/chat/${chat.id}${suffix}`);
 }
 
 export async function deleteChat(
