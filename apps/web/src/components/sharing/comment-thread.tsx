@@ -8,6 +8,7 @@ import {
   deleteComment,
   resolveComment,
 } from "@/app/projects/[id]/sharing-actions";
+import { CommentAuthor } from "@/components/sharing/comment-author";
 import type { CommentTarget, ProjectComment } from "@/lib/types";
 
 function when(iso: string): string {
@@ -58,7 +59,7 @@ export function CommentThread({
               className={`group/c flex flex-col gap-0.5 text-sm ${c.resolved ? "opacity-60" : ""}`}
             >
               <div className="flex items-baseline gap-2">
-                <span className="font-medium">{c.author}</span>
+                <CommentAuthor comment={c} />
                 <span className="text-subtle text-xs">
                   {when(c.created_at)}
                   {c.edited_at && " · edited"}
