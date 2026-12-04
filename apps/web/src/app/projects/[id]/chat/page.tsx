@@ -30,8 +30,7 @@ export default async function ChatIndexPage(
   }
   // "Ask about this" on a phone comes here with the item; keep it for the chat page.
   const query = about ? `?${aboutToParams(about)}` : "";
-  if (chats.length > 0)
-    redirect(`/projects/${id}/chat/${chats[0].id}${query}`);
+  if (chats.length > 0) redirect(`/projects/${id}/chat/${chats[0].id}${query}`);
 
   return (
     <div className="card mx-auto flex max-w-xl flex-col items-center gap-3 px-6 py-12 text-center">
