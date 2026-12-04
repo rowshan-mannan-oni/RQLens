@@ -5,6 +5,7 @@ import { notFound, redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { deleteDataset } from "@/app/projects/[id]/actions";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { AskAboutButton } from "@/components/chat/ask-about";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ColumnsTable } from "@/components/profile/columns-table";
 import { DictionaryUpload } from "@/components/profile/dictionary-upload";
@@ -85,26 +86,38 @@ export default async function DatasetProfilePage(
               {dataset.original_filename}
             </h2>
           </div>
-          {dataset.status === "ready" || dataset.status === "failed" ? (
-            <ConfirmDialog
-              triggerLabel="Delete dataset"
-              triggerClassName="btn btn-sm btn-danger"
-              title={`Delete ${dataset.original_filename}?`}
-              confirmLabel="Delete dataset"
-              action={deleteDataset.bind(
-                null,
-                Number(id),
-                Number(datasetId),
-                true,
-              )}
-            >
-              <p>
-                This removes the table, its profile, column descriptions and
-                detected links. Combined datasets built from it are kept.
-              </p>
-              <p className="mt-2 font-medium">This cannot be undone.</p>
-            </ConfirmDialog>
-          ) : null}
+          <div className="flex shrink-0 items-center gap-2">
+            {dataset.status === "ready" && (
+              <AskAboutButton
+                about={{
+                  kind: "dataset",
+                  id: dataset.id,
+                  label: `Dataset ${dataset.table_name}`,
+                }}
+                className="btn btn-sm btn-secondary"
+              />
+            )}
+            {dataset.status === "ready" || dataset.status === "failed" ? (
+              <ConfirmDialog
+                triggerLabel="Delete dataset"
+                triggerClassName="btn btn-sm btn-danger"
+                title={`Delete ${dataset.original_filename}?`}
+                confirmLabel="Delete dataset"
+                action={deleteDataset.bind(
+                  null,
+                  Number(id),
+                  Number(datasetId),
+                  true,
+                )}
+              >
+                <p>
+                  This removes the table, its profile, column descriptions and
+                  detected links. Combined datasets built from it are kept.
+                </p>
+                <p className="mt-2 font-medium">This cannot be undone.</p>
+              </ConfirmDialog>
+            ) : null}
+          </div>
         </div>
         <p className="lead mt-2 max-w-3xl">
           Profile of table <code>{dataset.table_name}</code>. Every number on

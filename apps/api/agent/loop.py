@@ -19,6 +19,7 @@ from typing import Any
 from openai import RateLimitError
 
 from api.agent import grounding
+from api.agent.about import compose
 from api.agent.tools import FINAL_ONLY, TOOL_SPECS, ToolBox
 from api.llm.client import LLMClient, Message, ToolCall
 
@@ -82,18 +83,24 @@ async def run_agent(
     history: Sequence[Message] = (),
     *,
     limits: Limits | None = None,
+    about: str | None = None,
 ) -> AsyncIterator[Event]:
-    """Yield progress events; the last one is {"type": "done", "outcome": Outcome}."""
+    """Yield progress events; the last one is {"type": "done", "outcome": Outcome}.
+
+    `about` is the item the question was asked from (agent.about), as text; None leaves the
+    question exactly as it was.
+    """
     limits = limits or Limits()
     started = time.perf_counter()
-    await box.prepare(question)
+    turn = compose(question, about)
+    await box.prepare(turn)
     messages: list[Message] = [
         {"role": "system", "content": system_prompt(box)},
         *list(history)[-HISTORY_MESSAGES:],
-        {"role": "user", "content": question},
+        {"role": "user", "content": turn},
     ]
-    # Numbers the user wrote, or earlier answers stated, may be repeated.
-    box.state.numbers += grounding.collect_numbers(question, [m.get("content") for m in history])
+    # Numbers the user wrote or was shown, or earlier answers stated, may be repeated.
+    box.state.numbers += grounding.collect_numbers(turn, [m.get("content") for m in history])
 
     tokens = llm_calls = 0
     cost = Decimal(0)

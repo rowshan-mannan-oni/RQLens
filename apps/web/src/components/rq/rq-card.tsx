@@ -1,5 +1,6 @@
 import { LoaderCircle, RefreshCw } from "lucide-react";
 
+import { AskAboutButton } from "@/components/chat/ask-about";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MappingEditor } from "@/components/rq/mapping-editor";
 import {
@@ -105,6 +106,15 @@ export function RQCard({
               Experiment
             </span>
           )}
+          <div className="ml-auto">
+            <AskAboutButton
+              about={{
+                kind: "rq",
+                id: rq.id,
+                label: `Research question: ${rq.text.length <= 60 ? rq.text : `${rq.text.slice(0, 59)}…`}`,
+              }}
+            />
+          </div>
         </div>
         <h3 className="text-lg leading-snug font-semibold tracking-tight">
           {rq.text}

@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { auth } from "@/auth";
 import { ApiError, apiFetch } from "@/lib/api";
+import { aboutFromParams, aboutToParams } from "@/lib/chat-about";
 import { createChat } from "./actions";
 import type { Chat, Project } from "@/lib/types";
 
@@ -13,6 +14,7 @@ export default async function ChatIndexPage(
   const session = await auth();
   if (!session?.user) redirect("/");
   const { id } = await props.params;
+  const about = aboutFromParams(await props.searchParams);
 
   let project: Project;
   let chats: Chat[];
@@ -26,7 +28,10 @@ export default async function ChatIndexPage(
       notFound();
     throw e;
   }
-  if (chats.length > 0) redirect(`/projects/${id}/chat/${chats[0].id}`);
+  // "Ask about this" on a phone comes here with the item; keep it for the chat page.
+  const query = about ? `?${aboutToParams(about)}` : "";
+  if (chats.length > 0)
+    redirect(`/projects/${id}/chat/${chats[0].id}${query}`);
 
   return (
     <div className="card mx-auto flex max-w-xl flex-col items-center gap-3 px-6 py-12 text-center">

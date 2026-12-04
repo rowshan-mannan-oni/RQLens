@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { ChatView } from "@/components/chat/chat-view";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ApiError, apiFetch } from "@/lib/api";
+import { aboutFromParams } from "@/lib/chat-about";
 import { createChat, deleteChat } from "../actions";
 import type { Chat, ChatDetail, Dataset, Project } from "@/lib/types";
 
@@ -15,6 +16,7 @@ export default async function ChatPage(
   const session = await auth();
   if (!session?.user) redirect("/");
   const { id, chatId } = await props.params;
+  const about = aboutFromParams(await props.searchParams);
 
   let project: Project;
   let chats: Chat[];
@@ -108,6 +110,7 @@ export default async function ChatPage(
             projectId={project.id}
             chatId={detail.chat.id}
             initialMessages={detail.messages}
+            initialAbout={about}
           />
         </div>
       </section>
