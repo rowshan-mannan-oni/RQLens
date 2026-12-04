@@ -319,6 +319,8 @@ async def test_generate_on_penguins_with_data_quality(tmp_path: Path) -> None:
     analyses = [x for x in g.insights if x.kind == "analysis"]
     assert 1 <= len(analyses) <= 20 and g.failed == []
     assert analyses[0].rq_id == 1 and "body_mass_g differs across species" in analyses[0].statement
+    # Every statement names the table it was computed on, not only its size.
+    assert all(x.statement.startswith("In penguins, ") for x in analyses)
     assert all(x.grounding and x.grounding["ok"] for x in analyses)
     assert all(x.chart and x.chart["data"] for x in analyses)
     dq = [x for x in g.insights if x.kind == "data_quality"]
@@ -374,9 +376,21 @@ async def test_llm_rewrites_must_pass_grounding() -> None:
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(provider)),
     )
     items = [
-        {"title": "a", "statement": "draft", "result": {"effect_size": 0.658, "n": 342}},
-        {"title": "b", "statement": "draft", "result": {"effect_size": 0.871, "n": 342}},
+        {
+            "title": "a",
+            "table": "penguins",
+            "statement": "draft",
+            "result": {"effect_size": 0.658, "n": 342},
+        },
+        {
+            "title": "b",
+            "table": "penguins",
+            "statement": "draft",
+            "result": {"effect_size": 0.871, "n": 342},
+        },
     ]
     out = await rewrite(client, items)
     assert set(out) == {0}  # the second invented "12%"
-    assert "<insights>" in requests[0]["messages"][1]["content"]
+    content = requests[0]["messages"][1]["content"]
+    assert "<insights>" in content and '"table": "penguins"' in content
+    assert "Name the table" in requests[0]["messages"][0]["content"]
