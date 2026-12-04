@@ -2,6 +2,7 @@
 
 import { Fragment, useMemo, useState } from "react";
 
+import { AskAboutButton } from "@/components/chat/ask-about";
 import { formatInt, formatNum, formatPct } from "@/lib/format";
 import type { Column, ColumnProfile, DataWarning, Severity } from "@/lib/types";
 
@@ -283,6 +284,17 @@ function ColumnDetail({
 
   return (
     <div className="flex flex-col gap-4">
+      <div className="-mb-2 flex justify-end">
+        <AskAboutButton
+          about={{
+            kind: "column",
+            id: datasetId,
+            column: column.name,
+            label: `Column ${column.original_name ?? column.name}`,
+          }}
+          className="btn btn-sm btn-secondary"
+        />
+      </div>
       <DescriptionEditor
         key={`${column.id}-${column.description ?? ""}`}
         column={column}

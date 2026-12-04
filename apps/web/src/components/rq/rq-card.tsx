@@ -1,5 +1,6 @@
-import { LoaderCircle, RefreshCw } from "lucide-react";
+import { ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 
+import { AskAboutButton } from "@/components/chat/ask-about";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MappingEditor } from "@/components/rq/mapping-editor";
 import {
@@ -105,6 +106,15 @@ export function RQCard({
               Experiment
             </span>
           )}
+          <div className="ml-auto">
+            <AskAboutButton
+              about={{
+                kind: "rq",
+                id: rq.id,
+                label: `Research question: ${rq.text.length <= 60 ? rq.text : `${rq.text.slice(0, 59)}…`}`,
+              }}
+            />
+          </div>
         </div>
         <h3 className="text-lg leading-snug font-semibold tracking-tight">
           {rq.text}
@@ -119,19 +129,44 @@ export function RQCard({
         )}
       </header>
 
-      {a && <AssessmentBody projectId={projectId} rq={rq} a={a} />}
+      {(a || rq.mapping) && (
+        // Closed by default so a list of assessed questions stays short. No `open` prop:
+        // React then leaves the reader's choice alone when the page refreshes.
+        <details data-rq-body className="group/rq">
+          <summary className="hover:text-fg text-muted flex cursor-pointer list-none items-start gap-2 text-sm select-none">
+            <ChevronRight
+              className="mt-0.5 h-4 w-4 shrink-0 transition-transform group-open/rq:rotate-90"
+              aria-hidden
+            />
+            <span className="text-fg font-medium group-open/rq:hidden">
+              Show details
+            </span>
+            <span className="text-fg hidden font-medium group-open/rq:inline">
+              Hide details
+            </span>
+            {a?.explanation && (
+              <span className="line-clamp-1 min-w-0 group-open/rq:hidden">
+                · {a.explanation}
+              </span>
+            )}
+          </summary>
+          <div className="mt-4 flex flex-col gap-5">
+            {a && <AssessmentBody projectId={projectId} rq={rq} a={a} />}
 
-      {rq.mapping && (
-        <MappingSection
-          projectId={projectId}
-          rqId={rq.id}
-          mapping={rq.mapping}
-          columns={columns}
-          editable={!working && rq.parsed !== null}
-        />
+            {rq.mapping && (
+              <MappingSection
+                projectId={projectId}
+                rqId={rq.id}
+                mapping={rq.mapping}
+                columns={columns}
+                editable={!working && rq.parsed !== null}
+              />
+            )}
+
+            {a && <EvidenceSection a={a} />}
+          </div>
+        </details>
       )}
-
-      {a && <EvidenceSection a={a} />}
 
       <footer className="border-line bg-surface-2 -mx-5 -mb-5 -ml-6 flex flex-wrap items-center gap-2 border-t px-5 py-3 pl-6 text-xs">
         <form data-edit action={reassess.bind(null, projectId, rq.id, false)}>

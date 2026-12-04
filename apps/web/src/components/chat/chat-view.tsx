@@ -1,6 +1,6 @@
 "use client";
 
-import { LoaderCircle, SendHorizontal, Sparkles } from "lucide-react";
+import { LoaderCircle, SendHorizontal, Sparkles, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,7 +8,7 @@ import {
   AssistantMessage,
   StepLine,
 } from "@/components/chat/assistant-message";
-import type { AgentStep, ChatEvent, ChatMessage } from "@/lib/types";
+import type { AgentStep, ChatAbout, ChatEvent, ChatMessage } from "@/lib/types";
 
 const EXAMPLES = [
   "How many rows have a missing outcome?",
@@ -17,8 +17,32 @@ const EXAMPLES = [
   "Which columns are most strongly related?",
 ];
 
+const ABOUT_EXAMPLES: Record<ChatAbout["kind"], string[]> = {
+  dataset: [
+    "What does this table contain?",
+    "Which columns have the most missing values?",
+    "Which columns are most strongly related?",
+  ],
+  column: [
+    "How is this column distributed?",
+    "Does missingness here differ between groups?",
+    "Which other columns is this related to?",
+  ],
+  insight: [
+    "Explain this finding in plain words.",
+    "Does it hold within each group of another column?",
+    "Could missing data explain it?",
+  ],
+  rq: [
+    "Which columns could answer this question?",
+    "What is missing to answer it fully?",
+    "Run a first descriptive check for it.",
+  ],
+};
+
 type Pending = {
   question: string;
+  about: ChatAbout | null;
   accepted: boolean; // saved by the API and added to `messages`
   status: string;
   steps: AgentStep[];
@@ -28,12 +52,18 @@ export function ChatView({
   projectId,
   chatId,
   initialMessages,
+  initialAbout = null,
+  onAboutChange,
   onBusyChange,
   onAnswered,
 }: {
   projectId: number;
   chatId: number;
   initialMessages: ChatMessage[];
+  /** The item the next question is asked from, shown above the question box. */
+  initialAbout?: ChatAbout | null;
+  /** Called with null once the item is sent with a question or removed. */
+  onAboutChange?: (about: ChatAbout | null) => void;
   /** Called with true when a question is sent and false when the answer (or an error) is in. */
   onBusyChange?: (busy: boolean) => void;
   /** Called after an answer is saved; the chat's title may have changed. */
@@ -44,6 +74,12 @@ export function ChatView({
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [about, setAbout] = useState(initialAbout);
+
+  function clearAbout() {
+    setAbout(null);
+    onAboutChange?.(null);
+  }
   const list = useRef<HTMLDivElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -57,7 +93,14 @@ export function ChatView({
 
   async function ask(question: string) {
     setError(null);
-    setPending({ question, accepted: false, status: "Sending", steps: [] });
+    const sentAbout = about;
+    setPending({
+      question,
+      about: sentAbout,
+      accepted: false,
+      status: "Sending",
+      steps: [],
+    });
     onBusyChange?.(true);
     try {
       const res = await fetch(
@@ -65,7 +108,15 @@ export function ChatView({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ content: question }),
+          body: JSON.stringify({
+            content: question,
+            // Only the reference: the API loads the item's facts itself.
+            about: sentAbout && {
+              kind: sentAbout.kind,
+              id: sentAbout.id,
+              column: sentAbout.column ?? null,
+            },
+          }),
         },
       );
       if (!res.ok || !res.body) {
@@ -93,9 +144,12 @@ export function ChatView({
               grounding: null,
               usage: null,
               stopped: null,
+              about: sentAbout,
             },
           ]);
           setDraft("");
+          // Sent with this question; follow-ups keep it through the chat history.
+          if (sentAbout) clearAbout();
           setPending((p) => p && { ...p, accepted: true });
         } else if (event.type === "status") {
           setPending((p) => p && { ...p, status: event.text });
@@ -138,13 +192,17 @@ export function ChatView({
               <Sparkles className="h-5 w-5" aria-hidden />
             </span>
             <div>
-              <p className="font-medium">Ask a question about your data</p>
+              <p className="font-medium">
+                {about
+                  ? `Ask about ${about.label}`
+                  : "Ask a question about your data"}
+              </p>
               <p className="text-muted mt-1 text-sm">
                 Every number in the answer comes from a query you can inspect.
               </p>
             </div>
             <div className="flex max-w-xl flex-wrap justify-center gap-2">
-              {EXAMPLES.map((q) => (
+              {(about ? ABOUT_EXAMPLES[about.kind] : EXAMPLES).map((q) => (
                 <button
                   key={q}
                   type="button"
@@ -159,14 +217,16 @@ export function ChatView({
         )}
         {messages.map((m) =>
           m.role === "user" ? (
-            <UserBubble key={m.id} text={m.content} />
+            <UserBubble key={m.id} text={m.content} about={m.about} />
           ) : (
             <AssistantMessage key={m.id} message={m} />
           ),
         )}
         {pending && (
           <>
-            {!pending.accepted && <UserBubble text={pending.question} muted />}
+            {!pending.accepted && (
+              <UserBubble text={pending.question} about={pending.about} muted />
+            )}
             <div
               className="text-muted flex flex-col gap-1.5 text-sm"
               aria-live="polite"
@@ -201,6 +261,23 @@ export function ChatView({
           submit();
         }}
       >
+        {about && (
+          <p className="bg-brand-soft text-brand-fg mb-2 flex w-fit max-w-full items-center gap-1.5 rounded-full py-0.5 pr-1 pl-3 text-xs">
+            <span className="truncate">
+              Asking about <span className="font-medium">{about.label}</span>
+            </span>
+            <button
+              type="button"
+              onClick={clearAbout}
+              disabled={!!pending}
+              className="hover:bg-brand/15 grid h-5 w-5 shrink-0 place-items-center rounded-full"
+              aria-label="Ask without this item"
+              title="Ask without this item"
+            >
+              <X className="h-3 w-3" aria-hidden />
+            </button>
+          </p>
+        )}
         <div className="border-line-strong bg-surface focus-within:border-brand flex items-end gap-2 rounded-xl border p-2 shadow-xs transition focus-within:ring-4 focus-within:ring-(--ring)">
           <textarea
             value={draft}
@@ -234,13 +311,28 @@ export function ChatView({
   );
 }
 
-function UserBubble({ text, muted }: { text: string; muted?: boolean }) {
+function UserBubble({
+  text,
+  about,
+  muted,
+}: {
+  text: string;
+  about?: ChatAbout | null;
+  muted?: boolean;
+}) {
   return (
-    <p
-      className={`bg-brand ml-auto max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f] ${muted ? "opacity-70" : ""}`}
+    <div
+      className={`ml-auto flex max-w-[85%] flex-col items-end gap-1 ${muted ? "opacity-70" : ""}`}
     >
-      {text}
-    </p>
+      {about && (
+        <p className="text-subtle max-w-full truncate text-xs">
+          About {about.label}
+        </p>
+      )}
+      <p className="bg-brand rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f]">
+        {text}
+      </p>
+    </div>
   );
 }
 

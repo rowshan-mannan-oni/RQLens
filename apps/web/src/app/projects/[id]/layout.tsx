@@ -70,8 +70,8 @@ export default async function ProjectLayout({
         data-project-main
         className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
       >
-        {children}
-        <ChatBubble projectId={project.id} />
+        {/* The bubble wraps the page so its "Ask about this" buttons can open the chat. */}
+        <ChatBubble projectId={project.id}>{children}</ChatBubble>
       </div>
     </>
   );

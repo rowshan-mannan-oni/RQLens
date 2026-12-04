@@ -289,9 +289,18 @@ export type ChatMessage = {
     duration_ms: number;
   } | null;
   stopped: "tool_calls" | "sql_errors" | "tokens" | "time" | null;
+  about?: ChatAbout | null; // user messages asked from an item
 };
 
 export type ChatDetail = { chat: Chat; messages: ChatMessage[] };
+
+/** The item a question is asked from. The API loads its facts; only this reference is sent. */
+export type ChatAbout = {
+  kind: "dataset" | "column" | "insight" | "rq";
+  id: number; // the dataset's id for "dataset" and "column"
+  column?: string | null;
+  label: string; // shown on the question; the API's own label is stored with it
+};
 
 /** Server-sent events from POST /projects/{id}/chats/{chatId}/messages. */
 export type ChatEvent =

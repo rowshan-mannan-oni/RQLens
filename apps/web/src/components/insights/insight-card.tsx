@@ -1,6 +1,7 @@
 import { ChartColumn } from "lucide-react";
 
 import { AnswerChart } from "@/components/chat/answer-chart";
+import { AskAboutButton } from "@/components/chat/ask-about";
 import { formatInt } from "@/lib/format";
 import type { Insight, RQQuery } from "@/lib/types";
 
@@ -80,6 +81,15 @@ export function InsightCard({
               Research question: {rqText}
             </p>
           )}
+        </div>
+        <div className="ml-auto">
+          <AskAboutButton
+            about={{
+              kind: "insight",
+              id: insight.id,
+              label: `Insight: ${insight.title}`,
+            }}
+          />
         </div>
       </header>
 

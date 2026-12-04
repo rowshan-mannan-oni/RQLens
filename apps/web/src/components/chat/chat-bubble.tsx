@@ -2,11 +2,16 @@
 
 import { LoaderCircle, Maximize2, MessagesSquare, Plus, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { AskAboutContext } from "@/components/chat/ask-about";
 import { ChatView } from "@/components/chat/chat-view";
-import type { Chat, ChatDetail } from "@/lib/types";
+import { aboutToParams } from "@/lib/chat-about";
+import type { Chat, ChatAbout, ChatDetail } from "@/lib/types";
+
+/** Same breakpoint as Tailwind's md, below which the bubble links to the chat page. */
+const WIDE = "(min-width: 48rem)";
 
 type Loaded = {
   chats: Chat[];
@@ -20,8 +25,18 @@ type Loaded = {
  * panel over the page with the same chats as the chat page; on phones it links to the chat
  * page. The panel is hidden rather than removed when closed, so an answer that is still
  * arriving keeps streaming, and a dot on the bubble says when it is in.
+ *
+ * It also provides AskAboutContext to the page: "Ask about this" opens the panel with the item
+ * attached to the next question, in the current chat if it is still empty, else in a new one.
  */
-export function ChatBubble({ projectId }: { projectId: number }) {
+export function ChatBubble({
+  projectId,
+  children,
+}: {
+  projectId: number;
+  children: ReactNode;
+}) {
+  const router = useRouter();
   const pathname = usePathname();
   const base = `/projects/${projectId}`;
   const onChatPage = pathname.startsWith(`${base}/chat`);
@@ -32,6 +47,7 @@ export function ChatBubble({ projectId }: { projectId: number }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [unread, setUnread] = useState(false);
+  const [about, setAbout] = useState<ChatAbout | null>(null);
   const shown = open && !onChatPage;
   const shownRef = useRef(shown);
   const panel = useRef<HTMLElement>(null);
@@ -42,8 +58,11 @@ export function ChatBubble({ projectId }: { projectId: number }) {
     if (shown) panel.current?.focus();
   }, [shown]);
 
-  /** Load the chat list and one chat: `chatId`, else the current one, else the most recent. */
-  async function load(chatId?: number) {
+  /**
+   * Load the chat list and one chat: `chatId`, else the current one, else the most recent.
+   * Returns that chat (null when there is none), or undefined when loading failed.
+   */
+  async function load(chatId?: number): Promise<ChatDetail | null | undefined> {
     setLoading(true);
     setError(null);
     try {
@@ -59,8 +78,10 @@ export function ChatBubble({ projectId }: { projectId: number }) {
         version:
           (prev?.version ?? 0) + (sameMessages(prev?.detail, detail) ? 0 : 1),
       }));
+      return detail;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      return undefined;
     } finally {
       setLoading(false);
     }
@@ -87,7 +108,7 @@ export function ChatBubble({ projectId }: { projectId: number }) {
       if (!res.ok) throw new Error(await errorText(res));
       const chat = (await res.json()) as Chat;
       setLoaded((prev) => ({
-        chats: [chat, ...(prev?.chats ?? [])],
+        chats: [chat, ...(prev?.chats ?? []).filter((c) => c.id !== chat.id)],
         detail: { chat, messages: [] },
         version: (prev?.version ?? 0) + 1,
       }));
@@ -116,10 +137,36 @@ export function ChatBubble({ projectId }: { projectId: number }) {
     if (!value && !shownRef.current) setUnread(true);
   }
 
+  async function askAbout(item: ChatAbout) {
+    if (!window.matchMedia(WIDE).matches) {
+      router.push(`${base}/chat?${aboutToParams(item)}`);
+      return;
+    }
+    setOpen(true);
+    setUnread(false);
+    if (busy) {
+      setError(
+        "An answer is still coming in. Ask about this item once it is done.",
+      );
+      return;
+    }
+    setAbout(item);
+    // Fresh, so a chat that got questions since it was loaded is not taken for empty.
+    const current = await load();
+    if (current === undefined) return; // the error is shown
+    if (current && current.messages.length === 0) {
+      // Still empty: use it, starting ChatView again so it shows the item.
+      setLoaded((prev) => prev && { ...prev, version: prev.version + 1 });
+    } else {
+      await newChat();
+    }
+  }
+
   const detail = loaded?.detail;
 
   return (
-    <>
+    <AskAboutContext value={askAbout}>
+      {children}
       {!onChatPage && (
         <>
           {/* Phones: the chat page already fits the screen. */}
@@ -233,6 +280,8 @@ export function ChatBubble({ projectId }: { projectId: number }) {
               projectId={projectId}
               chatId={detail.chat.id}
               initialMessages={detail.messages}
+              initialAbout={about}
+              onAboutChange={setAbout}
               onBusyChange={onBusyChange}
               onAnswered={() => void refreshList()}
             />
@@ -257,7 +306,7 @@ export function ChatBubble({ projectId }: { projectId: number }) {
           )}
         </div>
       </aside>
-    </>
+    </AskAboutContext>
   );
 }
 

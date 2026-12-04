@@ -8,6 +8,8 @@ import duckdb
 import httpx2
 import pytest
 
+from api.agent.about import MAX_CHARS as ABOUT_MAX_CHARS
+from api.agent.about import About, ResolvedAbout, compose
 from api.agent.loop import Limits, Outcome, retry_after, run_agent
 from api.agent.tools import ColumnInfo, ProjectContext, TableInfo, ToolBox
 from api.llm.client import LLMClient
@@ -403,3 +405,43 @@ async def test_waits_out_a_per_minute_rate_limit(db: Path) -> None:
 
 async def _noop() -> None:
     return None
+
+
+# ----- questions asked from an item (agent.about) -----
+
+
+def test_compose_leaves_a_plain_question_unchanged() -> None:
+    assert compose("How many women?", None) == "How many women?"
+    turn = compose("Why?", '{"kind": "insight", "title": "Age differs"}')
+    assert turn.startswith("I am asking from this item in RQ Lens")
+    assert '<about>\n{"kind": "insight", "title": "Age differs"}\n</about>' in turn
+    assert turn.endswith("\n\nWhy?")
+
+
+def test_about_text_is_capped() -> None:
+    about = About(kind="insight", id=3)
+    long = ResolvedAbout(about, "Insight: x", {"statement": "y" * (ABOUT_MAX_CHARS * 2)})
+    assert len(long.text()) == ABOUT_MAX_CHARS and long.text().endswith("…")
+    stored = long.to_json()
+    assert stored["kind"] == "insight" and stored["id"] == 3 and stored["label"] == "Insight: x"
+
+
+async def test_question_without_about_reaches_the_model_unchanged(db: Path) -> None:
+    llm = ScriptedLLM([tool_reply(("final_answer", {"answer": "Done.", "kind": "answer"}))])
+    [e async for e in run_agent(client_for(llm), make_box(db), "How many women?")]
+    assert llm.requests[0]["messages"][-1] == {"role": "user", "content": "How many women?"}
+
+
+async def test_question_about_an_item_carries_its_facts(db: Path) -> None:
+    # The answer repeats a number that only the item's facts contain: it is grounded.
+    llm = ScriptedLLM(
+        [tool_reply(("final_answer", {"answer": "The finding covers 3767 issues.",
+                                      "kind": "answer"}))]
+    )  # fmt: skip
+    about = '{"kind": "insight", "statement": "In jira, n = 3767"}'
+    events = [
+        e async for e in run_agent(client_for(llm), make_box(db), "How many issues?", about=about)
+    ]
+    sent = llm.requests[0]["messages"][-1]["content"]
+    assert "<about>" in sent and "n = 3767" in sent and sent.endswith("How many issues?")
+    assert events[-1]["outcome"].grounding["ok"] is True

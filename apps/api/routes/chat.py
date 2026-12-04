@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from api.agent.about import About, compose, resolve
 from api.agent.context import load_project_context
 from api.agent.loop import Event, Outcome, run_agent
 from api.agent.tools import ProjectContext, ToolBox, ToolError
@@ -53,6 +54,15 @@ class ChatIn(BaseModel):
 
 class QuestionIn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
+    # The item the question was asked from; its facts are loaded here, not sent by the browser.
+    about: About | None = None
+
+
+class AboutOut(BaseModel):
+    kind: str
+    id: int
+    column: str | None = None
+    label: str
 
 
 class QueryOut(BaseModel):
@@ -77,6 +87,7 @@ class MessageOut(BaseModel):
     grounding: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
     stopped: str | None = None
+    about: AboutOut | None = None  # user messages asked from an item
 
 
 class ChatDetail(BaseModel):
@@ -140,6 +151,7 @@ async def ask(
     _: WithinAIBudget,
 ) -> StreamingResponse:
     chat = await _owned_chat(chat_id, project.id, session)
+    about = await resolve(session, project.id, body.about) if body.about else None
     ctx = await load_project_context(session, project)
     if not ctx.tables:
         raise HTTPException(status.HTTP_409_CONFLICT, "Upload a dataset before asking questions")
@@ -152,22 +164,34 @@ async def ask(
             select(Message).where(Message.chat_id == chat.id).order_by(Message.id)
         )
     ).all()
-    history = [
-        {"role": m.role, "content": m.content}
-        for m in previous
-        if m.content and (m.trace_json or {}).get("kind") not in ("pending", "error")
-    ]
+    history: list[dict[str, Any]] = []
+    for m in previous:
+        trace = m.trace_json or {}
+        if m.content and trace.get("kind") not in ("pending", "error"):
+            # A follow-up keeps the item an earlier question was asked from.
+            about_text = (trace.get("about") or {}).get("text")
+            history.append({"role": m.role, "content": compose(m.content, about_text)})
 
     question = body.content.strip()
     if chat.title == NEW_CHAT_TITLE:
-        chat.title = question if len(question) <= 80 else question[:79] + "…"
-    user_message = Message(chat_id=chat.id, role="user", content=question)
+        title = f"{about.label} · {question}" if about else question
+        chat.title = title if len(title) <= 80 else title[:79] + "…"
+    user_message = Message(
+        chat_id=chat.id,
+        role="user",
+        content=question,
+        trace_json={"about": about.to_json()} if about else None,
+    )
     reply = Message(chat_id=chat.id, role="assistant", content="", trace_json={"kind": "pending"})
     session.add_all([user_message, reply])
     await session.commit()
 
     events: asyncio.Queue[Event | None] = asyncio.Queue()
-    task = asyncio.create_task(_answer(ctx, client, queue, question, history, reply.id, events))
+    task = asyncio.create_task(
+        _answer(
+            ctx, client, queue, question, about.text() if about else None, history, reply.id, events
+        )
+    )
     _running.add(task)
     task.add_done_callback(_running.discard)
 
@@ -188,6 +212,7 @@ async def _answer(
     client: LLMClient,
     queue: ArqRedis,
     question: str,
+    about: str | None,
     history: list[dict[str, Any]],
     message_id: int,
     events: asyncio.Queue[Event | None],
@@ -212,7 +237,7 @@ async def _answer(
         box = ToolBox(ctx, execute, retriever)
         outcome: Outcome | None = None
         try:
-            async for event in run_agent(client, box, question, history):
+            async for event in run_agent(client, box, question, history, about=about):
                 if event["type"] == "done":
                     outcome = event["outcome"]
                 else:
@@ -292,4 +317,7 @@ def _message_out(m: Message, queries: list[QueryOut]) -> MessageOut:
         grounding=trace.get("grounding"),
         usage=trace.get("usage"),
         stopped=trace.get("stopped"),
+        about=AboutOut(**{k: v for k, v in about.items() if k != "text"})
+        if (about := trace.get("about"))
+        else None,
     )
