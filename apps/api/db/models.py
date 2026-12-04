@@ -386,6 +386,9 @@ class ReviewCell(Base):
     note: Mapped[str | None] = mapped_column(Text)  # not-found reason, check failure or error
     ai_json: Mapped[Json | None]  # the AI's last answer, kept when the user edits the cell
     review: Mapped[str | None] = mapped_column(String(16))  # accepted | rejected
+    # Who last set the value: typed it (source "user"), went back to the AI's answer, or asked
+    # the AI to fill it. None for values no one asked for (title, authors, year from the PDF).
+    updated_by: Mapped[int | None] = fk("users.id", nullable=True, on_delete="SET NULL")
     # Bumped on each re-run or edit, so a job started earlier discards its result.
     version: Mapped[int] = mapped_column(default=0, server_default="0")
     updated_at: Mapped[datetime] = mapped_column(

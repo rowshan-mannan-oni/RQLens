@@ -35,3 +35,18 @@ export function parseText(column: TemplateColumn, text: string): CellValue {
 export function isEmpty(cell: ReviewCell | undefined): boolean {
   return !cell || (cell.source !== "user" && cell.status === "failed");
 }
+
+/** A value typed in with an AI answer beside it that the user can go back to. */
+export function hasAIAnswer(cell: ReviewCell | undefined): boolean {
+  return (
+    cell?.source === "user" &&
+    !!cell.ai_json &&
+    cell.ai_json.status !== "failed"
+  );
+}
+
+/** Why asking the AI about a value typed in last failed (the API's `AI_FAILED` note), or null. */
+export function aiFailure(cell: ReviewCell | undefined): string | null {
+  const note = cell?.source === "user" ? cell.note : null;
+  return note?.startsWith("The AI could not answer: ") ? note : null;
+}

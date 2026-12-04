@@ -8,7 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 
 from api.auth import CurrentUser
-from api.db.models import Paper, ResearchQuestion, ReviewCell, ReviewTable, ReviewTemplate
+from api.db.models import (
+    Paper,
+    ResearchQuestion,
+    ReviewCell,
+    ReviewTable,
+    ReviewTemplate,
+    User,
+)
 from api.review import export
 from api.review.jobs import empty_cells, queue_cells, table_columns
 from api.review.related import question_terms, related_papers
@@ -140,6 +147,8 @@ class CellOut(BaseModel):
     ai_json: dict[str, Any] | None
     review: str | None
     updated_at: datetime
+    # Who last set the value (by hand, or by asking the AI); None when no one asked.
+    updated_by_email: str | None = None
 
 
 class TableOut(TableSummary):
@@ -209,7 +218,11 @@ async def _table_out(session: Session, table: ReviewTable) -> TableOut:
         .where(Paper.project_id == table.project_id)
         .order_by(Paper.folder.nulls_first(), Paper.filename, Paper.id)
     )
-    cells = await session.scalars(select(ReviewCell).where(ReviewCell.table_id == table.id))
+    rows = await session.execute(
+        select(ReviewCell, User.email)
+        .outerjoin(User, User.id == ReviewCell.updated_by)
+        .where(ReviewCell.table_id == table.id)
+    )
     return TableOut(
         id=table.id,
         name=table.name,
@@ -217,8 +230,19 @@ async def _table_out(session: Session, table: ReviewTable) -> TableOut:
         created_at=table.created_at,
         columns=table_columns(table),
         papers=[PaperOut.model_validate(p) for p in papers],
-        cells=[CellOut.model_validate(c) for c in cells],
+        cells=[_with_email(CellOut.model_validate(c), email) for c, email in rows],
     )
+
+
+def _with_email(out: CellOut, email: str | None) -> CellOut:
+    out.updated_by_email = email
+    return out
+
+
+async def _cell_out(session: Session, cell: ReviewCell) -> CellOut:
+    await session.refresh(cell)
+    email = await session.scalar(select(User.email).where(User.id == cell.updated_by))
+    return _with_email(CellOut.model_validate(cell), email)
 
 
 @router.get("")
@@ -246,6 +270,92 @@ async def create_table(
     await session.commit()
     await session.refresh(table)
     return await _table_out(session, table)
+
+
+class Contributor(BaseModel):
+    email: str | None  # None: values no one asked for, e.g. the year from the PDF's details
+    by_hand: int  # values typed in
+    by_ai: int  # values the AI filled at their request
+
+
+class PaperProgress(BaseModel):
+    paper_id: int
+    done: int  # fields with a value or marked not found
+    filling: int  # fields the AI is filling now
+    contributors: list[Contributor]
+    last_edit_at: datetime | None
+    last_edit_by: str | None
+
+
+class TableProgress(BaseModel):
+    table_id: int
+    columns: int
+    papers: list[PaperProgress]  # papers with at least one cell; the rest are not started
+
+
+def _is_done(cell: ReviewCell) -> bool:
+    """Has a value, or was looked for and not found (or cleared by hand). Matches the web's
+    "not empty and not filling"."""
+    if cell.source == "user":
+        return True
+    return cell.status not in ("queued", "running", "failed")
+
+
+@router.get("/progress")
+async def progress(project: OwnedProject, session: Session) -> list[TableProgress]:
+    """Per table and paper: how many fields are extracted, and by whom."""
+    tables = list(
+        await session.scalars(
+            select(ReviewTable).where(ReviewTable.project_id == project.id).order_by(ReviewTable.id)
+        )
+    )
+    keys = {t.id: {c.key for c in table_columns(t)} for t in tables}
+    rows = await session.execute(
+        select(ReviewCell, User.email)
+        .outerjoin(User, User.id == ReviewCell.updated_by)
+        .where(ReviewCell.table_id.in_(keys))
+    )
+    by_paper: dict[tuple[int, int], list[tuple[ReviewCell, str | None]]] = {}
+    for row_cell, row_email in rows:
+        if row_cell.column_key in keys[row_cell.table_id]:  # cells of deleted columns do not count
+            by_paper.setdefault((row_cell.table_id, row_cell.paper_id), []).append(
+                (row_cell, row_email)
+            )
+    out: dict[int, TableProgress] = {
+        t.id: TableProgress(table_id=t.id, columns=len(keys[t.id]), papers=[]) for t in tables
+    }
+    for (table_id, paper_id), cells in by_paper.items():
+        people: dict[str | None, Contributor] = {}
+        done = filling = 0
+        last: tuple[ReviewCell, str | None] | None = None
+        for cell, email in cells:
+            if cell.status in ("queued", "running") and cell.source != "user":
+                filling += 1
+            if not _is_done(cell):
+                continue
+            done += 1
+            c = people.setdefault(email, Contributor(email=email, by_hand=0, by_ai=0))
+            if cell.source == "user":
+                c.by_hand += 1
+            else:
+                c.by_ai += 1
+            if email is not None and (last is None or cell.updated_at > last[0].updated_at):
+                last = (cell, email)
+        out[table_id].papers.append(
+            PaperProgress(
+                paper_id=paper_id,
+                done=done,
+                filling=filling,
+                # People first, most fields first; values no one asked for last.
+                contributors=sorted(
+                    people.values(),
+                    key=lambda c: (c.email is None, -(c.by_hand + c.by_ai), c.email or ""),
+                ),
+                last_edit_at=last[0].updated_at if last else None,
+                last_edit_by=last[1] if last else None,
+            )
+        )
+    return list(out.values())
 
 
 @router.get("/{table_id}")
@@ -361,15 +471,19 @@ async def _cell(session: Session, table: ReviewTable, cell_id: int) -> ReviewCel
 
 @router.patch("/{table_id}/cells/{cell_id}")
 async def edit_cell(
-    project: OwnedProject, table_id: int, cell_id: int, body: CellEdit, session: Session
+    project: OwnedProject,
+    table_id: int,
+    cell_id: int,
+    body: CellEdit,
+    user: CurrentUser,
+    session: Session,
 ) -> CellOut:
     """Set a cell by hand. Re-runs never overwrite it; the AI's answer stays in `ai_json`."""
     table = await get_table(project, table_id, session)
     cell = await _cell(session, table, cell_id)
-    _set_by_hand(cell, body.value)
+    _set_by_hand(cell, body.value, user.id)
     await session.commit()
-    await session.refresh(cell)
-    return CellOut.model_validate(cell)
+    return await _cell_out(session, cell)
 
 
 @router.put("/{table_id}/papers/{paper_id}/cells/{key}")
@@ -379,6 +493,7 @@ async def set_cell(
     paper_id: int,
     key: str,
     body: CellEdit,
+    user: CurrentUser,
     session: Session,
 ) -> CellOut:
     """Set a paper's value for a column by hand, making the cell if the AI has not filled it."""
@@ -398,19 +513,19 @@ async def set_cell(
     if cell is None:
         cell = ReviewCell(table_id=table.id, paper_id=paper_id, column_key=key, version=0)
         session.add(cell)
-    _set_by_hand(cell, body.value)
+    _set_by_hand(cell, body.value, user.id)
     await session.commit()
-    await session.refresh(cell)
-    return CellOut.model_validate(cell)
+    return await _cell_out(session, cell)
 
 
-def _set_by_hand(cell: ReviewCell, value: str | float | list[str] | None) -> None:
+def _set_by_hand(cell: ReviewCell, value: str | float | list[str] | None, user_id: int) -> None:
     if isinstance(value, str):
         value = value.strip() or None
     if isinstance(value, list):
         value = [v.strip() for v in value if v.strip()] or None
     cell.value_json = value
     cell.source = "user"
+    cell.updated_by = user_id
     cell.citations_json = []  # the AI's citations need not support your value; see ai_json
     cell.status = "done" if value is not None else "not_found"
     cell.note = None if value is not None else "Cleared by you."
@@ -420,13 +535,13 @@ def _set_by_hand(cell: ReviewCell, value: str | float | list[str] | None) -> Non
 
 @router.post("/{table_id}/cells/{cell_id}/revert")
 async def revert_cell(
-    project: OwnedProject, table_id: int, cell_id: int, session: Session
+    project: OwnedProject, table_id: int, cell_id: int, user: CurrentUser, session: Session
 ) -> CellOut:
     """Undo a manual edit: go back to the AI's last answer."""
     table = await get_table(project, table_id, session)
     cell = await _cell(session, table, cell_id)
     ai = cell.ai_json
-    if not ai:
+    if not ai or ai.get("status") == "failed":
         raise HTTPException(status.HTTP_409_CONFLICT, "There is no AI answer to go back to")
     cell.value_json = ai.get("value")
     cell.status = ai.get("status", "done")
@@ -435,10 +550,10 @@ async def revert_cell(
     cell.confidence = ai.get("confidence")
     cell.note = ai.get("note")
     cell.review = None
+    cell.updated_by = user.id  # they chose the AI's answer
     cell.version += 1
     await session.commit()
-    await session.refresh(cell)
-    return CellOut.model_validate(cell)
+    return await _cell_out(session, cell)
 
 
 @router.post("/{table_id}/cells/{cell_id}/review")
@@ -450,13 +565,17 @@ async def review_cell(
     cell = await _cell(session, table, cell_id)
     cell.review = body.decision
     await session.commit()
-    await session.refresh(cell)
-    return CellOut.model_validate(cell)
+    return await _cell_out(session, cell)
 
 
 @router.post("/{table_id}/rerun", status_code=status.HTTP_202_ACCEPTED)
 async def rerun(
-    project: OwnedProject, table_id: int, body: RerunIn, session: Session, queue: Queue
+    project: OwnedProject,
+    table_id: int,
+    body: RerunIn,
+    user: CurrentUser,
+    session: Session,
+    queue: Queue,
 ) -> dict[str, int]:
     """Re-extract a cell (paper and column), a paper's row, a column, or the whole table.
     Cells you edited keep your value; a single-cell re-run refreshes the AI's answer beside it.
@@ -477,13 +596,13 @@ async def rerun(
         todo = await empty_cells(session, table, papers, keys)
         n = 0
         for pid, paper_keys in todo.items():
-            n += await queue_cells(session, table, [pid], paper_keys)
+            n += await queue_cells(session, table, [pid], paper_keys, user_id=user.id)
         await session.commit()
         for pid, paper_keys in todo.items():
             await _enqueue(queue, table.id, [pid], paper_keys)
         return {"cells": n, "papers": len(todo)}
     single = body.paper_id is not None and body.column_key is not None
-    n = await queue_cells(session, table, papers, keys, include_user=single)
+    n = await queue_cells(session, table, papers, keys, include_user=single, user_id=user.id)
     await session.commit()
     await _enqueue(queue, table.id, papers, keys, include_user=single)
     return {"cells": n, "papers": len(papers)}

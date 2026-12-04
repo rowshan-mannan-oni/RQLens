@@ -2,17 +2,29 @@
 
 import {
   AlertTriangle,
+  CircleCheck,
   FileText,
   Folder,
   LoaderCircle,
   Pencil,
   RotateCw,
   ScanText,
+  SearchX,
+  Sparkles,
   SquarePen,
   Trash2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
-import { useActionState, useId, useRef, useTransition } from "react";
+import { useSearchParams } from "next/navigation";
+import {
+  useActionState,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useTransition,
+} from "react";
 
 import {
   deletePaper,
@@ -20,8 +32,25 @@ import {
   updatePaper,
 } from "@/app/projects/[id]/literature/actions";
 import type { ActionState } from "@/components/confirm-dialog";
-import { formatBytes } from "@/lib/format";
-import type { Paper, ReviewTableSummary } from "@/lib/types";
+import { Pager, paginate } from "@/components/pager";
+import { formatAgo, formatBytes, formatInt } from "@/lib/format";
+import type {
+  Paper,
+  PaperProgress,
+  ReviewTableSummary,
+  TableProgress,
+} from "@/lib/types";
+import {
+  PAGE_SIZES,
+  byFolder,
+  fromParams,
+  isActive,
+  search,
+  toParams,
+  type Extraction,
+  type Search,
+} from "./paper-search";
+import { PaperSearchPanel, clearedSearch } from "./paper-search-panel";
 
 const STATUS: Record<Paper["status"], { label: string; className: string }> = {
   queued: { label: "Waiting", className: "badge-neutral" },
@@ -35,39 +64,185 @@ export function PaperList({
   projectId,
   papers,
   tables,
+  progress,
+  me,
 }: {
   projectId: number;
   papers: Paper[];
   tables: ReviewTableSummary[];
+  progress: TableProgress[];
+  me: string | null; // the signed-in user's email
 }) {
+  // The search lives in the URL, so it survives a refresh and Back from a paper.
+  const params = useSearchParams();
+  const [initial] = useState(() => fromParams(new URLSearchParams(params)));
+  const [query, setQuery] = useState<Search>(initial.search);
+  const [page, setPage] = useState(initial.page);
+  const [size, setSize] = useState(initial.size);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    url.search = toParams(query, page, size).toString();
+    if (url.href !== window.location.href)
+      window.history.replaceState(window.history.state, "", url);
+  }, [query, page, size]);
+
+  const folders = [...new Set(papers.map((p) => p.folder ?? ""))].sort(
+    (a, b) => Number(a !== "") - Number(b !== "") || a.localeCompare(b),
+  );
+  // The extraction filters and the progress on each row read one table.
+  const table = tables.find((t) => t.id === query.table) ?? tables[0] ?? null;
+  const tableProgress = progress.find((t) => t.table_id === table?.id);
+  const extraction: Extraction | null =
+    table && tableProgress
+      ? {
+          columns: tableProgress.columns,
+          byPaper: new Map(tableProgress.papers.map((p) => [p.paper_id, p])),
+        }
+      : null;
+  const people = [
+    ...new Set(
+      (tableProgress?.papers ?? []).flatMap((p) =>
+        p.contributors.flatMap((c) => (c.email ? [c.email] : [])),
+      ),
+    ),
+  ].sort();
+
+  const matching = search(papers, query, extraction);
+  const { current, pages, start, shown } = paginate(
+    matching,
+    page,
+    size || Math.max(1, matching.length), // 0: all on one page
+  );
+  const grouped = byFolder(query) && folders.length > 1;
+  const active = isActive(query);
+
+  const folderCount = new Map<string, number>();
+  for (const p of matching) {
+    const key = p.folder ?? "";
+    folderCount.set(key, (folderCount.get(key) ?? 0) + 1);
+  }
   const groups = new Map<string, Paper[]>();
-  for (const p of papers) {
+  for (const p of shown) {
     const key = p.folder ?? "";
     groups.set(key, [...(groups.get(key) ?? []), p]);
   }
+
+  function change(next: Search) {
+    setQuery(next);
+    setPage(0);
+  }
+
   return (
-    <div className="card divide-line divide-y overflow-hidden">
-      {[...groups.entries()].map(([folder, items]) => (
-        <section key={folder || "-"}>
-          {(groups.size > 1 || folder) && (
-            <h3 className="bg-surface-2 text-muted flex items-center gap-1.5 px-4 py-2 text-xs font-medium">
-              <Folder className="h-3.5 w-3.5" aria-hidden />
-              {folder || "No folder"}
-              <span className="text-subtle">· {items.length}</span>
-            </h3>
-          )}
-          <ul className="divide-line divide-y">
-            {items.map((p) => (
-              <PaperRow
-                key={p.id}
-                projectId={projectId}
-                paper={p}
-                tables={tables}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
+    <div className="flex flex-col gap-3">
+      {papers.length > 1 && (
+        <PaperSearchPanel
+          value={query}
+          onChange={change}
+          folders={folders}
+          tables={tables}
+          tableId={table?.id ?? null}
+          people={people}
+          me={me}
+        />
+      )}
+      {papers.length > 1 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-muted" aria-live="polite">
+            {active
+              ? `${formatInt(matching.length)} of ${formatInt(papers.length)} papers match`
+              : `${formatInt(papers.length)} papers`}
+          </span>
+          <div className="flex items-center gap-2">
+            {active && (
+              <button
+                type="button"
+                onClick={() => change(clearedSearch(query))}
+                className="btn btn-ghost btn-sm"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden />
+                Clear filters
+              </button>
+            )}
+            <label className="text-subtle flex items-center gap-1.5">
+              Per page
+              <select
+                value={size}
+                onChange={(e) => {
+                  setSize(Number(e.target.value));
+                  setPage(0);
+                }}
+                className="input w-auto px-2 py-1 text-xs"
+              >
+                {PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+                <option value={0}>All</option>
+              </select>
+            </label>
+          </div>
+        </div>
+      )}
+      {matching.length === 0 ? (
+        <div className="card-muted text-muted flex flex-col items-center gap-2 p-6 text-center text-sm">
+          <SearchX className="text-subtle h-5 w-5" aria-hidden />
+          No papers match this search.
+          <button
+            type="button"
+            onClick={() => change(clearedSearch(query))}
+            className="btn btn-secondary btn-sm"
+          >
+            Clear filters
+          </button>
+        </div>
+      ) : (
+        <div className="card divide-line divide-y overflow-hidden">
+          {[...groups.entries()].map(([folder, items]) => (
+            <section key={folder || "-"}>
+              {(grouped || (byFolder(query) && folder)) && (
+                <h3 className="bg-surface-2 text-muted flex items-center gap-1.5 px-4 py-2 text-xs font-medium">
+                  <Folder className="h-3.5 w-3.5" aria-hidden />
+                  {folder || "No folder"}
+                  <span className="text-subtle">
+                    · {folderCount.get(folder)}
+                  </span>
+                </h3>
+              )}
+              <ul className="divide-line divide-y">
+                {items.map((p) => (
+                  <PaperRow
+                    key={p.id}
+                    projectId={projectId}
+                    paper={p}
+                    tables={tables}
+                    showFolder={!byFolder(query)}
+                    extraction={
+                      table && extraction
+                        ? {
+                            table,
+                            columns: extraction.columns,
+                            progress: extraction.byPaper.get(p.id),
+                          }
+                        : null
+                    }
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+      <Pager
+        label="Paper pages"
+        page={current}
+        pages={pages}
+        start={start}
+        count={shown.length}
+        total={matching.length}
+        onPage={setPage}
+      />
     </div>
   );
 }
@@ -76,10 +251,18 @@ function PaperRow({
   projectId,
   paper: p,
   tables,
+  showFolder,
+  extraction,
 }: {
   projectId: number;
   paper: Paper;
   tables: ReviewTableSummary[];
+  showFolder: boolean; // when the list is not in folder sections
+  extraction: {
+    table: ReviewTableSummary;
+    columns: number;
+    progress: PaperProgress | undefined;
+  } | null;
 }) {
   const [pending, start] = useTransition();
   const status = STATUS[p.status];
@@ -107,7 +290,15 @@ function PaperRow({
           {p.title ? p.filename : formatBytes(p.size_bytes)}
           {p.page_count != null && ` · ${p.page_count} pages`}
           {p.passage_count != null && ` · ${p.passage_count} passages`}
+          {showFolder && p.folder && ` · ${p.folder}`}
         </p>
+        {p.status === "ready" && extraction && extraction.columns > 0 && (
+          <ExtractionLine
+            columns={extraction.columns}
+            progress={extraction.progress}
+            tableName={tables.length > 1 ? extraction.table.name : null}
+          />
+        )}
         {p.error && (
           <p className="mt-1 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400">
             <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -256,6 +447,85 @@ function MetadataDialog({
         </form>
       </dialog>
     </>
+  );
+}
+
+/** How far the paper is extracted in the chosen table, and who filled its fields. */
+function ExtractionLine({
+  columns,
+  progress: pr,
+  tableName,
+}: {
+  columns: number;
+  progress: PaperProgress | undefined;
+  tableName: string | null; // shown when there are several tables
+}) {
+  const done = pr?.done ?? 0;
+  const filling = pr?.filling ?? 0;
+  const people = (pr?.contributors ?? []).filter(
+    (c) => c.by_hand + c.by_ai > 0,
+  );
+  const where = tableName ? ` in ${tableName}` : "";
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+      {done >= columns ? (
+        <span
+          className="badge badge-success"
+          title={`Every field has a value or is marked not found${where}`}
+        >
+          <CircleCheck className="h-3 w-3" aria-hidden />
+          Extracted
+        </span>
+      ) : done > 0 || filling > 0 ? (
+        <span className="badge badge-brand" title={`Fields done${where}`}>
+          {filling > 0 && (
+            <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
+          )}
+          {done} of {columns} fields
+        </span>
+      ) : (
+        <span className="badge badge-neutral">Not started</span>
+      )}
+      {tableName && <span className="text-subtle truncate">{tableName}</span>}
+      {people.map((c) => (
+        <span
+          key={c.email ?? "-"}
+          className="text-muted inline-flex max-w-64 items-center gap-1"
+          title={[
+            c.by_hand > 0 &&
+              `${c.by_hand} field${c.by_hand === 1 ? "" : "s"} typed in`,
+            c.by_ai > 0 &&
+              `${c.by_ai} filled by the AI${c.email ? " at their request" : ""}`,
+          ]
+            .filter(Boolean)
+            .join(", ")}
+        >
+          <span className="truncate">
+            {c.email ?? "Earlier, before names were recorded"}
+          </span>
+          <span className="text-subtle tabular-nums">
+            {c.by_hand > 0 && c.by_hand}
+            {c.by_ai > 0 && (
+              <span className="inline-flex items-center gap-0.5">
+                {c.by_hand > 0 && " + "}
+                <Sparkles className="h-3 w-3" aria-label="AI" />
+                {c.by_ai}
+              </span>
+            )}
+          </span>
+        </span>
+      ))}
+      {pr?.last_edit_at && pr.last_edit_by && (
+        <span
+          className="text-subtle"
+          title={new Date(pr.last_edit_at).toLocaleString()}
+          suppressHydrationWarning
+        >
+          · last change {formatAgo(pr.last_edit_at)}
+          {people.length > 1 && ` by ${pr.last_edit_by}`}
+        </span>
+      )}
+    </div>
   );
 }
 

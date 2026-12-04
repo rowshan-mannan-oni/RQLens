@@ -50,12 +50,15 @@ import {
 } from "@/app/projects/[id]/literature/actions";
 import type { ActionState } from "@/components/confirm-dialog";
 import {
+  aiFailure,
   editText,
+  hasAIAnswer,
   isEmpty,
   parseText,
   valueText,
 } from "@/components/literature/cell-value";
 import { PdfReader } from "@/components/literature/pdf-reader";
+import { Pager, paginate } from "@/components/pager";
 import { useStored } from "@/lib/use-stored";
 import { CommentThread } from "@/components/sharing/comment-thread";
 import type {
@@ -77,6 +80,8 @@ const MIN_WIDTH = 140;
 const CLAMP_CHARS = 240;
 
 type Filter = "all" | "attention" | "not_found" | "edited";
+const BY_AI = "@ai";
+const ROW_PAGE_SIZES = [10, 25, 50, 100] as const;
 type Open = { paperId: number; key: string; index: number } | null;
 
 function subscribeResize(callback: () => void) {
@@ -121,6 +126,9 @@ export function ReviewTableView({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
+  const [by, setBy] = useState(""); // "": anyone; an email; BY_AI
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<number>(25); // 0: all rows
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [open, setOpen] = useState<Open>(null);
   const [related, setRelated] = useState<RelatedPapers | null>(null);
@@ -132,6 +140,7 @@ export function ReviewTableView({
   }, [related]);
 
   function chooseQuestion(value: string) {
+    setPage(0);
     if (!value) return setRelated(null);
     start(async () => {
       const res = await relatedPapers(projectId, table.id, Number(value));
@@ -202,6 +211,15 @@ export function ReviewTableView({
         return false;
       if (filter === "edited" && !rowCells.some((c) => c?.source === "user"))
         return false;
+      if (
+        by &&
+        !rowCells.some((c) =>
+          by === BY_AI
+            ? c && c.source !== "user" && c.value_json != null
+            : c?.updated_by_email === by,
+        )
+      )
+        return false;
       if (!q) return true;
       const hay = [
         p.title,
@@ -233,7 +251,26 @@ export function ReviewTableView({
     }
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table.papers, table.columns, cells, query, filter, sort, related]);
+  }, [table.papers, table.columns, cells, query, filter, by, sort, related]);
+
+  // Everyone who set a value in this table, for the "Extracted by" filter.
+  const people = useMemo(
+    () =>
+      [
+        ...new Set(
+          table.cells.flatMap((c) =>
+            c.updated_by_email ? [c.updated_by_email] : [],
+          ),
+        ),
+      ].sort(),
+    [table.cells],
+  );
+  const {
+    current: pageAt,
+    pages,
+    start: pageStart,
+    shown,
+  } = paginate(rows, page, pageSize || Math.max(1, rows.length));
 
   const counts = useMemo(() => {
     const c = {
@@ -295,9 +332,21 @@ export function ReviewTableView({
         projectId={projectId}
         table={table}
         query={query}
-        setQuery={setQuery}
+        setQuery={(q) => {
+          setQuery(q);
+          setPage(0);
+        }}
         filter={filter}
-        setFilter={setFilter}
+        setFilter={(f) => {
+          setFilter(f);
+          setPage(0);
+        }}
+        by={by}
+        setBy={(b) => {
+          setBy(b);
+          setPage(0);
+        }}
+        people={people}
         counts={counts}
         pending={pending}
         run={run}
@@ -439,7 +488,7 @@ export function ReviewTableView({
               </tr>
             </thead>
             <tbody>
-              {rows.map((p) => (
+              {shown.map((p) => (
                 <tr key={p.id} className="group/row">
                   <th
                     scope="row"
@@ -547,6 +596,44 @@ export function ReviewTableView({
           </table>
         </div>
       )}
+      {table.papers.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-muted" aria-live="polite">
+            {rows.length === table.papers.length
+              ? `${rows.length} paper${rows.length === 1 ? "" : "s"}`
+              : `${rows.length} of ${table.papers.length} papers shown`}
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="text-subtle flex items-center gap-1.5">
+              Rows per page
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(0);
+                }}
+                className="input w-auto px-2 py-1 text-xs"
+              >
+                {ROW_PAGE_SIZES.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+                <option value={0}>All</option>
+              </select>
+            </label>
+            <Pager
+              label="Table pages"
+              page={pageAt}
+              pages={pages}
+              start={pageStart}
+              count={shown.length}
+              total={rows.length}
+              onPage={setPage}
+            />
+          </div>
+        </div>
+      )}
 
       {open && openPaper && openColumn && openCitations.length > 0 && (
         <>
@@ -581,6 +668,9 @@ function Toolbar({
   setQuery,
   filter,
   setFilter,
+  by,
+  setBy,
+  people,
   counts,
   pending,
   run,
@@ -597,6 +687,9 @@ function Toolbar({
   setQuery: (q: string) => void;
   filter: Filter;
   setFilter: (f: Filter) => void;
+  by: string;
+  setBy: (by: string) => void;
+  people: string[];
   counts: {
     done: number;
     running: number;
@@ -705,7 +798,21 @@ function Toolbar({
           <option value="all">All papers</option>
           <option value="attention">Needs attention</option>
           <option value="not_found">With &ldquo;not found&rdquo;</option>
-          <option value="edited">Edited by you</option>
+          <option value="edited">Typed in by hand</option>
+        </select>
+        <select
+          className="input w-auto max-w-56 py-1.5"
+          value={by}
+          onChange={(e) => setBy(e.target.value)}
+          aria-label="Extracted by"
+        >
+          <option value="">Extracted by anyone</option>
+          {people.map((e) => (
+            <option key={e} value={e}>
+              {e}
+            </option>
+          ))}
+          <option value={BY_AI}>Filled by the AI</option>
         </select>
         {questions.length > 0 && (
           <select
@@ -1436,7 +1543,14 @@ function CellView({
           </span>
         )}
         {cell.source === "user" && (
-          <span className="badge badge-neutral">
+          <span
+            className="badge badge-neutral"
+            title={
+              cell.updated_by_email
+                ? `${cell.ai_json ? "Edited" : "Typed in"} by ${cell.updated_by_email}`
+                : undefined
+            }
+          >
             {cell.ai_json ? "Edited" : "By hand"}
           </span>
         )}
@@ -1523,7 +1637,7 @@ function CellView({
                 </MenuItem>
               </>
             )}
-            {cell.source === "user" && cell.ai_json && (
+            {hasAIAnswer(cell) && (
               <MenuItem
                 icon={Undo2}
                 onClick={() => (close(), onRevert(cell.id))}
@@ -1534,9 +1648,14 @@ function CellView({
             <MenuItem icon={RotateCw} onClick={() => (close(), onRerun())}>
               Re-run this cell
             </MenuItem>
-            {cell.source === "user" && cell.ai_json && (
+            {hasAIAnswer(cell) && (
               <p className="text-subtle border-line mt-1 border-t px-2.5 pt-1.5 pb-1 text-xs">
-                AI value: {valueText(cell.ai_json.value) || "not found"}
+                AI value: {valueText(cell.ai_json!.value) || "not found"}
+              </p>
+            )}
+            {aiFailure(cell) && (
+              <p className="border-line mt-1 border-t px-2.5 pt-1.5 pb-1 text-xs text-amber-700 dark:text-amber-400">
+                {aiFailure(cell)}
               </p>
             )}
           </>
