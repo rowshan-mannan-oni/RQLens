@@ -20,13 +20,16 @@ from openai import RateLimitError
 
 from api.agent import grounding
 from api.agent.about import compose
-from api.agent.tools import FINAL_ONLY, TOOL_SPECS, ToolBox
+from api.agent.papers import PaperCitation, check_citations
+from api.agent.tools import ToolBox
 from api.llm.client import LLMClient, Message, ToolCall
 
 PROMPT_VERSION = "chat_agent.v1"
-PROMPT = (Path(__file__).parent.parent / "prompts" / f"{PROMPT_VERSION}.md").read_text(
-    encoding="utf-8"
-)
+# The same prompt with a section on the project's papers, used when it has papers to search.
+PAPERS_PROMPT_VERSION = "chat_agent.v2"
+_PROMPTS = Path(__file__).parent.parent / "prompts"
+PROMPT = (_PROMPTS / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
+PAPERS_PROMPT = (_PROMPTS / f"{PAPERS_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 HISTORY_MESSAGES = 10
 RETRY_IN = re.compile(r"retry in (?:(\d+)m)?([\d.]+)s", re.IGNORECASE)
 SCHEMA_IN_PROMPT_CHARS = 30_000
@@ -55,6 +58,7 @@ class Outcome:
     grounding: dict[str, Any] | None
     stopped: str | None = None  # which limit ended the loop, if any
     usage: dict[str, Any] = field(default_factory=dict)
+    paper_citations: list[dict[str, Any]] = field(default_factory=list)
 
 
 Event = dict[str, Any]
@@ -69,7 +73,11 @@ def system_prompt(box: ToolBox) -> str:
         )
         schema += "\n(The schema is large; call get_schema with a table name or search_columns.)"
     project = box.ctx.research_context()
-    return PROMPT.replace(
+    prompt = PROMPT
+    if box.papers is not None:
+        n = box.paper_count
+        prompt = PAPERS_PROMPT.replace("{papers}", f"{n} paper{'' if n == 1 else 's'}")
+    return prompt.replace(
         "{project}",
         (json.dumps(project, ensure_ascii=False) + "\n\n" if project else "")
         + f"<schema>\n{schema}\n</schema>",
@@ -120,6 +128,9 @@ async def run_agent(
             "duration_ms": round((time.perf_counter() - started) * 1000),
         }
 
+    def citations(args: dict[str, Any]) -> list[PaperCitation]:
+        return check_citations(args.get("paper_citations"), box.state.passages)
+
     def finish(kind: str, answer: str, args: dict[str, Any], check: Any) -> Event:
         known = set(box.state.query_ids)
         charts = {c["id"] for c in box.state.charts}
@@ -135,6 +146,7 @@ async def run_agent(
                 grounding=check.to_json() if check else None,
                 stopped=stopped,
                 usage=usage(),
+                paper_citations=[c.to_json() for c in citations(args)],
             ),
         }
 
@@ -158,9 +170,9 @@ async def run_agent(
             result = await client.complete(
                 messages,
                 step="chat_agent",
-                prompt_version=PROMPT_VERSION,
+                prompt_version=PROMPT_VERSION if box.papers is None else PAPERS_PROMPT_VERSION,
                 project_id=box.ctx.project_id,
-                tools=FINAL_ONLY if final_turn else TOOL_SPECS,
+                tools=box.final_specs if final_turn else box.specs,
                 tool_choice="required",
             )
         except RateLimitError as exc:
@@ -232,19 +244,38 @@ async def run_agent(
         if kind not in ("answer", "clarification", "cannot_answer"):
             kind = "answer"
         check = grounding.check(answer, box.state.numbers)
-        if check.ok or rejections >= limits.grounding_retries or not answer:
+        bad_quotes = [c for c in citations(args) if not c.verified]
+        if (check.ok and not bad_quotes) or rejections >= limits.grounding_retries or not answer:
             yield finish(kind, answer or "No answer was given.", args, check)
             return
 
         rejections += 1
-        yield {"type": "status", "text": "Checking numbers against the queries"}
+        problems: list[str] = []
+        if not check.ok:
+            problems.append(
+                "these numbers do not appear in any tool result: "
+                + ", ".join(check.unsupported)
+                + ". Compute them with run_sql, or remove them"
+            )
+        if bad_quotes:
+            problems.append(
+                "these quotes are not in the passages they cite: "
+                + "; ".join(f'{c.ref}: "{c.quote[:120]}"' for c in bad_quotes)
+                + ". Copy the words exactly from the passage, or drop the citation"
+            )
+        yield {
+            "type": "status",
+            "text": "Checking numbers against the queries"
+            if not check.ok
+            else "Checking quotes against the papers",
+        }
         messages.append(
             _tool_message(
                 call,
                 {
-                    "error": "Answer rejected: these numbers do not appear in any tool result: "
-                    + ", ".join(check.unsupported)
-                    + ". Compute them with run_sql, or remove them, then call final_answer again."
+                    "error": "Answer rejected: "
+                    + "; ".join(problems)
+                    + ". Then call final_answer again."
                 },
             )
         )
@@ -261,6 +292,7 @@ _STATUS = {
     "run_sql": "Running a query",
     "run_stat_test": "Running a statistical test",
     "make_chart": "Making a chart",
+    "search_papers": "Searching the papers",
 }
 
 _LIMIT_NOTES = {

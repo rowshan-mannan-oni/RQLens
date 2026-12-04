@@ -290,6 +290,20 @@ export type ChatMessage = {
   } | null;
   stopped: "tool_calls" | "sql_errors" | "tokens" | "time" | null;
   about?: ChatAbout | null; // user messages asked from an item
+  paper_citations?: ChatPaperCitation[]; // passages of the project's papers the answer cites
+  paper_scope?: { count: number } | null; // user messages: papers chosen for the question
+};
+
+/** A paper passage a data-chat answer cites as [R1], its quote checked against the paper. */
+export type ChatPaperCitation = {
+  ref: string;
+  paper_id: number | null;
+  paper: string | null;
+  passage_id: number | null;
+  label: string | null;
+  page: number | null;
+  quote: string;
+  verified: boolean;
 };
 
 export type ChatDetail = { chat: Chat; messages: ChatMessage[] };

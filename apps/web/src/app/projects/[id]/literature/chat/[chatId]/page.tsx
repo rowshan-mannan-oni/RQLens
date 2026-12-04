@@ -9,13 +9,17 @@ import { ApiError, apiFetch } from "@/lib/api";
 import type { Chat, Paper, PaperChatDetail, Project } from "@/lib/types";
 import { createPaperChat, deletePaperChat } from "../actions";
 
+const MAX_QUESTION = 2000;
+
 export default async function PaperChatPage(
   props: PageProps<"/projects/[id]/literature/chat/[chatId]">,
 ) {
   const session = await auth();
   if (!session?.user) redirect("/");
   const { id, chatId } = await props.params;
-  const { papers: papersParam } = await props.searchParams;
+  const { papers: papersParam, q } = await props.searchParams;
+  const question =
+    typeof q === "string" && q.trim() ? q.trim().slice(0, MAX_QUESTION) : null;
   const chosen =
     typeof papersParam === "string" && /^\d+(,\d+)*$/.test(papersParam)
       ? papersParam
@@ -120,6 +124,7 @@ export default async function PaperChatPage(
             initialMessages={detail.messages}
             papers={papers}
             initialScope={chosen ? chosen.split(",").map(Number) : null}
+            initialQuestion={question}
             canAsk={canAsk}
           />
         </div>

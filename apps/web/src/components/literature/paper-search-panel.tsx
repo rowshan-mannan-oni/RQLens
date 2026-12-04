@@ -1,7 +1,13 @@
 "use client";
 
-import { Plus, Search as SearchIcon, X } from "lucide-react";
-import { useId } from "react";
+import {
+  ChevronDown,
+  ListFilter,
+  Plus,
+  Search as SearchIcon,
+  X,
+} from "lucide-react";
+import { useId, useState } from "react";
 
 import {
   BY_AI,
@@ -49,30 +55,71 @@ export function PaperSearchPanel({
   const setRule = (i: number, patch: Partial<Rule>) =>
     set({ rules: s.rules.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   const query = queryString(s.rules);
+  const filters = filterCount(s);
+  // The filters fold away; they start open when the address already sets one.
+  const [showFilters, setShowFilters] = useState(filters > 0);
 
   return (
     <div className="card flex flex-col gap-3 p-3">
-      <div
-        role="tablist"
-        aria-label="Search mode"
-        className="bg-surface-3 flex w-fit gap-1 rounded-lg p-0.5 text-xs"
-      >
-        {(["simple", "advanced"] as const).map((mode) => (
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <div
+          role="tablist"
+          aria-label="Search mode"
+          className="bg-surface-3 flex w-fit gap-1 rounded-lg p-0.5 text-xs"
+        >
+          {(["simple", "advanced"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="tab"
+              aria-selected={s.mode === mode}
+              onClick={() => set({ mode })}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                s.mode === mode
+                  ? "bg-surface text-fg shadow-xs"
+                  : "text-muted hover:text-fg"
+              }`}
+            >
+              {mode === "simple" ? "Simple search" : "Advanced search"}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex items-center gap-2">
           <button
-            key={mode}
             type="button"
-            role="tab"
-            aria-selected={s.mode === mode}
-            onClick={() => set({ mode })}
-            className={`rounded-md px-2.5 py-1 font-medium transition ${
-              s.mode === mode
-                ? "bg-surface text-fg shadow-xs"
-                : "text-muted hover:text-fg"
-            }`}
+            aria-expanded={showFilters}
+            aria-controls={`${id}-filters`}
+            onClick={() => setShowFilters((v) => !v)}
+            className={`btn btn-sm ${filters > 0 ? "btn-secondary border-brand/50 text-brand-fg" : "btn-ghost"}`}
           >
-            {mode === "simple" ? "Simple search" : "Advanced search"}
+            <ListFilter className="h-3.5 w-3.5" aria-hidden />
+            Filters
+            {filters > 0 && (
+              <span className="bg-brand rounded-full px-1.5 text-[10px] leading-4 font-semibold text-white">
+                {filters}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition ${showFilters ? "rotate-180" : ""}`}
+              aria-hidden
+            />
           </button>
-        ))}
+          <label className="text-subtle flex items-center gap-1.5">
+            <span className="hidden sm:inline">Sort</span>
+            <select
+              aria-label="Sort by"
+              value={s.sort}
+              onChange={(e) => set({ sort: e.target.value as Sort })}
+              className="input w-auto px-2 py-1 text-xs"
+            >
+              {(Object.keys(SORTS) as Sort[]).map((k) => (
+                <option key={k} value={k}>
+                  {SORTS[k]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
 
       {s.mode === "simple" ? (
@@ -199,7 +246,11 @@ export function PaperSearchPanel({
         </div>
       )}
 
-      <div className="flex flex-wrap items-end gap-2 text-xs">
+      <div
+        id={`${id}-filters`}
+        hidden={!showFilters}
+        className="border-line flex flex-wrap items-end gap-x-3 gap-y-2 border-t pt-3 text-xs"
+      >
         <fieldset className="flex items-end gap-1">
           <legend className="text-subtle mb-1">Year</legend>
           <input
@@ -323,23 +374,20 @@ export function PaperSearchPanel({
             </select>
           </label>
         )}
-        <label className="flex flex-col gap-1 sm:ml-auto">
-          <span className="text-subtle">Sort by</span>
-          <select
-            value={s.sort}
-            onChange={(e) => set({ sort: e.target.value as Sort })}
-            className="input w-auto px-2 py-1.5 text-xs"
-          >
-            {(Object.keys(SORTS) as Sort[]).map((k) => (
-              <option key={k} value={k}>
-                {SORTS[k]}
-              </option>
-            ))}
-          </select>
-        </label>
       </div>
     </div>
   );
+}
+
+/** Filters set below the search box (year counts once), for the Filters button. */
+function filterCount(s: Search): number {
+  return [
+    s.yearFrom.trim() !== "" || s.yearTo.trim() !== "",
+    s.status !== DEFAULT_SEARCH.status,
+    s.extraction !== DEFAULT_SEARCH.extraction,
+    s.by !== DEFAULT_SEARCH.by,
+    s.folder !== DEFAULT_SEARCH.folder,
+  ].filter(Boolean).length;
 }
 
 /** Everything back to default except the mode, sort and table the user picked. */

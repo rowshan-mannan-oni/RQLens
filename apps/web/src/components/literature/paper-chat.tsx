@@ -13,6 +13,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { readEvents } from "@/components/chat/chat-view";
+import { PaperPicker } from "@/components/literature/paper-picker";
 import { PdfReader } from "@/components/literature/pdf-reader";
 import type {
   Citation,
@@ -30,7 +31,7 @@ type Event =
 type Pending = { question: string; accepted: boolean; status: string };
 type Open = { messageId: number; paperId: number; index: number };
 
-const EXAMPLES = [
+export const EXAMPLES = [
   "Which papers used a randomised design, and what were the sample sizes?",
   "What limitations do the authors report?",
   "How do the papers measure the main outcome?",
@@ -48,6 +49,7 @@ export function PaperChat({
   initialMessages,
   papers,
   initialScope,
+  initialQuestion = null,
   canAsk,
 }: {
   projectId: number;
@@ -55,17 +57,25 @@ export function PaperChat({
   initialMessages: PaperChatMessage[];
   papers: Paper[];
   initialScope: number[] | null;
+  initialQuestion?: string | null; // asked once on arrival, e.g. from the literature page
   canAsk: boolean;
 }) {
   const router = useRouter();
   const [messages, setMessages] = useState(initialMessages);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  // A question from the address that cannot be asked at once waits in the box instead.
+  const askAtOnce = Boolean(
+    initialQuestion && canAsk && initialMessages.length === 0,
+  );
+  const [draft, setDraft] = useState(
+    initialQuestion && !askAtOnce ? initialQuestion : "",
+  );
   const [scope, setScope] = useState<number[] | null>(initialScope);
   const [open, setOpen] = useState<Open | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const asked = useRef(false);
 
   const byId = new Map(papers.map((p) => [p.id, p]));
   const ready = papers.filter((p) => p.status === "ready");
@@ -80,10 +90,25 @@ export function PaperChat({
     else bottom.current?.scrollIntoView({ block: "end" });
   }, [messages.length, pending?.status]);
 
-  function clearScope() {
-    setScope(null);
+  // A question typed on the literature page: ask it once, and drop it from the address so a
+  // refresh does not ask it again.
+  useEffect(() => {
+    if (asked.current || !initialQuestion) return;
+    asked.current = true;
     const url = new URL(window.location.href);
-    url.searchParams.delete("papers");
+    url.searchParams.delete("q");
+    // Through the router: a plain replaceState is undone by the redirect that brought us here.
+    router.replace(url.pathname + url.search, { scroll: false });
+    if (askAtOnce) void ask(initialQuestion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The chosen papers stay in the address (`papers=1,2,3`), so a refresh keeps them.
+  function chooseScope(ids: number[] | null) {
+    setScope(ids);
+    const url = new URL(window.location.href);
+    if (ids) url.searchParams.set("papers", ids.join(","));
+    else url.searchParams.delete("papers");
     window.history.replaceState(window.history.state, "", url);
   }
 
@@ -252,9 +277,9 @@ export function PaperChat({
         >
           <ScopeBar
             scoped={scoped}
-            total={ready.length}
+            ready={ready}
             papers={byId}
-            onClear={clearScope}
+            onChoose={chooseScope}
             disabled={!!pending}
           />
           <div className="border-line-strong bg-surface focus-within:border-brand flex items-end gap-2 rounded-xl border p-2 shadow-xs transition focus-within:ring-4 focus-within:ring-(--ring)">
@@ -550,51 +575,69 @@ function Meta({
   );
 }
 
+/** Which papers the next question asks, with a picker to change them. */
 function ScopeBar({
   scoped,
-  total,
+  ready,
   papers,
-  onClear,
+  onChoose,
   disabled,
 }: {
   scoped: number[] | null;
-  total: number;
+  ready: Paper[];
   papers: Map<number, Paper>;
-  onClear: () => void;
+  onChoose: (ids: number[] | null) => void;
   disabled: boolean;
 }) {
+  const total = ready.length;
+  const picker = (
+    <PaperPicker
+      papers={ready}
+      chosen={scoped}
+      onChoose={onChoose}
+      disabled={disabled || total === 0}
+      label={scoped ? "Change" : "Choose papers"}
+    />
+  );
   if (!scoped)
     return (
-      <p className="text-subtle mb-2 text-xs">
-        Asking all {total} ready paper{total === 1 ? "" : "s"} in this project.
-      </p>
+      <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+        <p className="text-subtle text-xs">
+          Asking all {total} ready paper{total === 1 ? "" : "s"} in this
+          project.
+        </p>
+        {picker}
+      </div>
     );
   const only = scoped.length === 1 ? papers.get(scoped[0]) : undefined;
   return (
-    <p className="bg-brand-soft text-brand-fg mb-2 flex w-fit max-w-full items-center gap-1.5 rounded-full py-0.5 pr-1 pl-3 text-xs">
-      <span className="truncate">
-        {only ? (
-          <>
-            Asking only{" "}
-            <span className="font-medium">{only.title ?? only.filename}</span>
-          </>
-        ) : (
-          <>
-            Asking <span className="font-medium">{scoped.length}</span> chosen
-            paper{scoped.length === 1 ? "" : "s"}
-          </>
-        )}
-      </span>
-      <button
-        type="button"
-        onClick={onClear}
-        disabled={disabled}
-        className="hover:bg-brand/15 grid h-5 w-5 shrink-0 place-items-center rounded-full"
-        aria-label={`Ask all ${total} papers instead`}
-        title={`Ask all ${total} papers instead`}
-      >
-        <X className="h-3 w-3" aria-hidden />
-      </button>
-    </p>
+    <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <p className="bg-brand-soft text-brand-fg mb-2 flex w-fit max-w-full items-center gap-1.5 rounded-full py-0.5 pr-1 pl-3 text-xs">
+        <span className="truncate">
+          {only ? (
+            <>
+              Asking only{" "}
+              <span className="font-medium">{only.title ?? only.filename}</span>
+            </>
+          ) : (
+            <>
+              Asking <span className="font-medium">{scoped.length}</span> chosen
+              paper{scoped.length === 1 ? "" : "s"}
+            </>
+          )}
+        </span>
+        <button
+          type="button"
+          onClick={() => onChoose(null)}
+          disabled={disabled}
+          className="hover:bg-brand/15 grid h-5 w-5 shrink-0 place-items-center rounded-full"
+          aria-label={`Ask all ${total} papers instead`}
+          title={`Ask all ${total} papers instead`}
+        >
+          <X className="h-3 w-3" aria-hidden />
+        </button>
+      </p>
+      {picker}
+    </div>
   );
 }

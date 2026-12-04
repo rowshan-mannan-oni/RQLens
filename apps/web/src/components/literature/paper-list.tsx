@@ -7,6 +7,7 @@ import {
   FileText,
   Folder,
   LoaderCircle,
+  MoreHorizontal,
   Pencil,
   RotateCw,
   ScanText,
@@ -25,6 +26,8 @@ import {
   useRef,
   useState,
   useTransition,
+  type ReactNode,
+  type RefObject,
 } from "react";
 
 import {
@@ -286,6 +289,7 @@ function PaperRow({
   } | null;
 }) {
   const [pending, start] = useTransition();
+  const details = useRef<HTMLDialogElement>(null);
   const status = STATUS[p.status];
   const authors = p.authors_json ?? [];
   return (
@@ -338,16 +342,16 @@ function PaperRow({
       {p.status === "ready" && tables.length > 0 && (
         <ExtractLink projectId={projectId} paper={p} tables={tables} />
       )}
-      <span className={`badge ${status.className} shrink-0`}>
-        {(p.status === "queued" || p.status === "parsing") && (
-          <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
-        )}
-        {status.label}
-      </span>
+      {/* Ready is the usual state, so only the others are shown. */}
+      {p.status !== "ready" && (
+        <span className={`badge ${status.className} shrink-0`}>
+          {(p.status === "queued" || p.status === "parsing") && (
+            <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
+          )}
+          {status.label}
+        </span>
+      )}
       <div data-edit className="flex shrink-0 items-center gap-1">
-        {p.status === "ready" && (
-          <MetadataDialog projectId={projectId} paper={p} />
-        )}
         {(p.status === "failed" || p.status === "needs_ocr") && (
           <button
             type="button"
@@ -362,36 +366,98 @@ function PaperRow({
             <RotateCw className="h-4 w-4" aria-hidden />
           </button>
         )}
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm hover:text-red-600"
-          title="Delete paper"
-          aria-label={`Delete ${p.filename}`}
-          disabled={pending}
-          onClick={() => {
-            if (
-              confirm(
-                `Delete "${p.title ?? p.filename}"? Its row is removed from every literature table.`,
-              )
-            )
-              start(async () => void (await deletePaper(projectId, p.id)));
-          }}
-        >
-          <Trash2 className="h-4 w-4" aria-hidden />
-        </button>
+        <RowMenu label={`More actions for ${p.filename}`}>
+          <>
+            {p.status === "ready" && (
+              <button
+                type="button"
+                className="hover:bg-surface-3 flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left"
+                onClick={() => details.current?.showModal()}
+              >
+                <Pencil className="text-subtle h-3.5 w-3.5" aria-hidden />
+                Edit details
+              </button>
+            )}
+            <button
+              type="button"
+              className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-red-600 hover:bg-red-500/10 dark:text-red-400"
+              disabled={pending}
+              onClick={() => {
+                if (
+                  confirm(
+                    `Delete "${p.title ?? p.filename}"? Its row is removed from every literature table.`,
+                  )
+                )
+                  start(async () => void (await deletePaper(projectId, p.id)));
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+              Delete paper
+            </button>
+          </>
+        </RowMenu>
+        {p.status === "ready" && (
+          <MetadataDialog ref={details} projectId={projectId} paper={p} />
+        )}
       </div>
     </li>
   );
 }
 
+/** A "⋯" button with a small menu of the row's less frequent actions. */
+function RowMenu({ label, children }: { label: string; children: ReactNode }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function away(e: PointerEvent | KeyboardEvent) {
+      const el = menu.current;
+      if (!el?.open) return;
+      if (
+        e instanceof KeyboardEvent
+          ? e.key === "Escape"
+          : !el.contains(e.target as Node)
+      )
+        el.open = false;
+    }
+    document.addEventListener("pointerdown", away);
+    document.addEventListener("keydown", away);
+    return () => {
+      document.removeEventListener("pointerdown", away);
+      document.removeEventListener("keydown", away);
+    };
+  }, []);
+  return (
+    <details ref={menu} className="relative shrink-0">
+      <summary
+        className="btn btn-ghost btn-sm list-none"
+        title="More actions"
+        aria-label={label}
+      >
+        <MoreHorizontal className="h-4 w-4" aria-hidden />
+      </summary>
+      {/* Choosing an item closes the menu. */}
+      <div
+        className="card shadow-pop absolute right-0 z-40 mt-1 flex w-44 flex-col p-1 text-sm"
+        onClick={(e) => {
+          if ((e.target as Element).closest("button") && menu.current)
+            menu.current.open = false;
+        }}
+      >
+        {children}
+      </div>
+    </details>
+  );
+}
+
+/** The paper's details form; the row menu opens it (`ref` is the dialog). */
 function MetadataDialog({
+  ref: dialog,
   projectId,
   paper: p,
 }: {
+  ref: RefObject<HTMLDialogElement | null>;
   projectId: number;
   paper: Paper;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const [state, action, pending] = useActionState(
     async (prev: ActionState, data: FormData) => {
@@ -410,15 +476,6 @@ function MetadataDialog({
   );
   return (
     <>
-      <button
-        type="button"
-        className="btn btn-ghost btn-sm"
-        title="Correct title, authors and year"
-        aria-label={`Edit details of ${p.filename}`}
-        onClick={() => dialog.current?.showModal()}
-      >
-        <Pencil className="h-4 w-4" aria-hidden />
-      </button>
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
