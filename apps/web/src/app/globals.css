@@ -166,6 +166,33 @@ code {
     @apply text-fg text-sm font-medium;
   }
 
+  /* A long list in a box of its own, so the page below it stays in reach. Thin, rounded
+     scrollbar in the theme's line colours; WebKit/Blink use the pseudo-elements, Firefox
+     the standard properties (setting those in Chrome would switch its pseudo-elements off). */
+  .scroll-box {
+    @apply border-line bg-surface-2 overflow-y-auto overscroll-contain rounded-lg border;
+  }
+  .scroll-box::-webkit-scrollbar {
+    width: 10px;
+  }
+  .scroll-box::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .scroll-box::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 9999px;
+    background: var(--line-strong) padding-box;
+  }
+  .scroll-box::-webkit-scrollbar-thumb:hover {
+    background: var(--fg-subtle) padding-box;
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .scroll-box {
+      scrollbar-width: thin;
+      scrollbar-color: var(--line-strong) transparent;
+    }
+  }
+
   .badge {
     @apply inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap;
   }
