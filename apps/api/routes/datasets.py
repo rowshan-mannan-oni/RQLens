@@ -227,6 +227,22 @@ async def redescribe(
     return DatasetOut.model_validate(dataset)
 
 
+@router.post("/{dataset_id}/reprofile", status_code=status.HTTP_202_ACCEPTED)
+async def reprofile(
+    dataset_id: int, project: OwnedProject, session: Session, queue: Queue
+) -> DatasetOut:
+    """Profile the table again with the current profiler, keeping its data and descriptions.
+    Uses no AI, so it does not count against the AI limit."""
+    dataset = await _owned_dataset(dataset_id, project.id, session)
+    if dataset.status != "ready":
+        raise HTTPException(status.HTTP_409_CONFLICT, "The dataset is not ready yet")
+    dataset.status = "queued"
+    dataset.error = None
+    await session.commit()
+    await queue.enqueue_job("reprofile_dataset", dataset.id)
+    return DatasetOut.model_validate(dataset)
+
+
 MAX_DICTIONARY_BYTES = 5 * 1024 * 1024
 
 

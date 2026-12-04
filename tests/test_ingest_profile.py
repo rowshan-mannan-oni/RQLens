@@ -8,6 +8,7 @@ import pytest
 
 from api.ingest.loader import load_csv
 from api.ingest.names import sanitize_identifier
+from api.ingest.pipeline import run_existing, run_load, run_profile
 from api.profiler.tables import DatasetProfile, profile_table
 from api.profiler.warnings import period_label
 
@@ -167,3 +168,21 @@ def test_columns_named_like_internal_aliases(tmp_path: Path) -> None:
     assert result.table["row_count"] == 60
     assert col(result, "v")["top_values"][0]["count"] == 20
     assert sum(p["count"] for p in col(result, "day")["datetime"]["counts"]) == 60
+
+
+def test_existing_table_profiles_like_the_first_load(tmp_path: Path) -> None:
+    """Re-profiling reads the loaded table back: same columns, types, headers and profile."""
+    csv = tmp_path / "survey.csv"
+    csv.write_text(SURVEY, encoding="utf-8")
+    db = tmp_path / "data.duckdb"
+    first = run_load(db, csv, "survey")
+    first_profile = run_profile(db, first)
+
+    originals = {c.name: c.original_name for c in first.columns}
+    again = run_existing(db, "survey", originals, first.warnings)
+    assert again.row_count == first.row_count
+    assert again.columns == first.columns
+    assert again.warnings == first.warnings
+    second_profile = run_profile(db, again)
+    assert [r.profile for r in second_profile.columns] == [r.profile for r in first_profile.columns]
+    assert second_profile.warnings == first_profile.warnings

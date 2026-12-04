@@ -25,7 +25,14 @@ from api.db.session import get_sessionmaker
 from api.ingest.combine import CombinePlan, SourceTable, join_plan, stack_plan
 from api.ingest.formats import file_kind
 from api.ingest.loader import LoadReport
-from api.ingest.pipeline import run_combine_plan, run_joins, run_load, run_pii, run_profile
+from api.ingest.pipeline import (
+    run_combine_plan,
+    run_existing,
+    run_joins,
+    run_load,
+    run_pii,
+    run_profile,
+)
 from api.insights.jobs import generate_insights
 from api.limits import ai_usage, over_limit_message
 from api.llm.project import project_llm
@@ -105,6 +112,32 @@ async def combine_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
     return await _build(ctx, dataset_id, project_id, load, detect_joins=False)
 
 
+async def reprofile_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
+    """Profile a loaded table again with the current profiler: profile, warnings, personal
+    data and joins. The data is not reloaded, and every column description is kept."""
+    async with get_sessionmaker()() as session:
+        dataset = await session.get(Dataset, dataset_id)
+        if dataset is None:
+            return "missing"
+        project_id, table_name, kind = dataset.project_id, dataset.table_name, dataset.kind
+        load_warnings = list(dataset.load_warnings_json or [])
+        original_names = {
+            c.name: c.original_name or c.name
+            for c in await session.scalars(
+                select(DatasetColumn).where(DatasetColumn.dataset_id == dataset_id)
+            )
+        }
+
+    async def load(db_path: Path) -> LoadReport:
+        return await asyncio.to_thread(
+            run_existing, db_path, table_name, original_names, load_warnings
+        )
+
+    return await _build(
+        ctx, dataset_id, project_id, load, detect_joins=kind != "combined", reprofile=True
+    )
+
+
 async def _combine_plan(session: Any, project_id: int, spec: dict[str, Any]) -> CombinePlan:
     async def source(dataset_id: int) -> SourceTable:
         d = await session.get(Dataset, dataset_id)
@@ -141,14 +174,20 @@ async def _build(
     load: Callable[[Path], Awaitable[LoadReport]],
     *,
     detect_joins: bool,
+    reprofile: bool = False,
 ) -> str:
-    """Load (or create) the table, profile it, detect personal data and joins, and store it."""
+    """Load (or create) the table, profile it, detect personal data and joins, and store it.
+
+    `reprofile`: the table is already loaded and in use. Column descriptions are kept, no new
+    ones are requested unless a column lacks one, and a failure leaves the dataset ready with
+    its previous profile and the error noted.
+    """
     db_path = project_db_path(project_id)
     # DuckDB allows one writer per file: serialise jobs per project.
     lock = ctx["redis"].lock(f"rqlens:duckdb:{project_id}", timeout=3600, blocking_timeout=3600)
     try:
         async with lock:
-            await _set_status(dataset_id, "loading")
+            await _set_status(dataset_id, "profiling" if reprofile else "loading")
             report = await load(db_path)
             await _set_status(dataset_id, "profiling")
             profile = await asyncio.to_thread(run_profile, db_path, report)
@@ -174,7 +213,11 @@ async def _build(
                 )
     except Exception as exc:
         log.exception("building dataset %s failed", dataset_id)
-        await _set_status(dataset_id, "failed", f"{type(exc).__name__}: {exc}"[:2000])
+        detail = f"{type(exc).__name__}: {exc}"
+        if reprofile:  # the table and its previous profile are still there and usable
+            await _set_status(dataset_id, "ready", f"Re-profiling failed: {detail}"[:2000])
+        else:
+            await _set_status(dataset_id, "failed", detail[:2000])
         return "failed"
 
     async with get_sessionmaker()() as session:
@@ -182,6 +225,15 @@ async def _build(
         project = await session.get(Project, project_id)
         if dataset is None or project is None:
             return "missing"
+        kept: dict[str, tuple[str | None, str | None, str | None]] = {}
+        if reprofile:
+            kept = {
+                c.name: (c.description, c.description_source, c.description_confidence)
+                for c in await session.scalars(
+                    select(DatasetColumn).where(DatasetColumn.dataset_id == dataset_id)
+                )
+                if c.description
+            }
         # Re-running a job replaces earlier results.
         await session.execute(delete(DatasetColumn).where(DatasetColumn.dataset_id == dataset_id))
         await session.execute(delete(TableProfile).where(TableProfile.dataset_id == dataset_id))
@@ -194,21 +246,28 @@ async def _build(
             )
         )
         session.add_all(TableRelationship(project_id=project_id, **j) for j in joins)
-        session.add_all(
-            DatasetColumn(
-                dataset_id=dataset_id,
-                name=r.column.name,
-                original_name=r.column.original_name,
-                physical_type=r.column.physical_type,
-                semantic_type=r.profile["semantic_type"],
-                profile_json=r.profile,
-                is_pii=pii[r.column.name].is_pii,
-                pii_reason=pii[r.column.name].reason,
-                # Variable labels from SPSS or Stata files count as a data dictionary.
-                description=report.descriptions.get(r.column.name),
-                description_source="dictionary" if r.column.name in report.descriptions else None,
+        # Variable labels from SPSS or Stata files count as a data dictionary.
+        found = {name: (text, "dictionary", None) for name, text in report.descriptions.items()}
+        descriptions = found | kept
+        for r in profile.columns:
+            text, source, confidence = descriptions.get(r.column.name, (None, None, None))
+            session.add(
+                DatasetColumn(
+                    dataset_id=dataset_id,
+                    name=r.column.name,
+                    original_name=r.column.original_name,
+                    physical_type=r.column.physical_type,
+                    semantic_type=r.profile["semantic_type"],
+                    profile_json=r.profile,
+                    is_pii=pii[r.column.name].is_pii,
+                    pii_reason=pii[r.column.name].reason,
+                    description=text,
+                    description_source=source,
+                    description_confidence=confidence,
+                )
             )
-            for r in profile.columns
+        describe_missing = not reprofile or any(
+            r.column.name not in descriptions for r in profile.columns
         )
         session.add(
             TableProfile(
@@ -222,12 +281,14 @@ async def _build(
         dataset.load_warnings_json = report.warnings
         dataset.status = "ready"
         dataset.error = None
-        dataset.describe_status = "pending"
-        dataset.describe_error = None
+        if describe_missing:
+            dataset.describe_status = "pending"
+            dataset.describe_error = None
         project.duckdb_path = str(db_path)
         await session.commit()
 
-    await ctx["redis"].enqueue_job("describe_dataset", dataset_id)
+    if describe_missing:
+        await ctx["redis"].enqueue_job("describe_dataset", dataset_id)
     await _assess_waiting_questions(ctx, project_id)
     return "ready"
 
@@ -404,6 +465,7 @@ class WorkerSettings:
         ping,
         ingest_dataset,
         combine_dataset,
+        reprofile_dataset,
         func(describe_dataset, max_tries=DESCRIBE_TRIES),
         func(assess_rq, max_tries=RQ_TRIES),
         suggest_rqs,

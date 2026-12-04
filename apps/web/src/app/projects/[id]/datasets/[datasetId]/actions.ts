@@ -28,6 +28,17 @@ export async function updateDescription(
   revalidatePath(`/projects/${projectId}/datasets/${datasetId}`);
 }
 
+/** Profile the table again with the current profiler; its data and descriptions stay. */
+export async function reprofile(projectId: number, datasetId: number) {
+  const session = await auth();
+  if (!session?.user) throw new Error("Unauthorized");
+
+  await apiFetch(`/projects/${projectId}/datasets/${datasetId}/reprofile`, {
+    method: "POST",
+  });
+  revalidatePath(`/projects/${projectId}/datasets/${datasetId}`);
+}
+
 export async function redescribe(projectId: number, datasetId: number) {
   const session = await auth();
   if (!session?.user) throw new Error("Unauthorized");

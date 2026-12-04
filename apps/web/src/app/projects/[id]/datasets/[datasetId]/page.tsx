@@ -1,4 +1,10 @@
-import { ArrowLeft, CircleCheck, FileSpreadsheet } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleCheck,
+  FileSpreadsheet,
+  LoaderCircle,
+  RefreshCw,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -22,7 +28,7 @@ import { ApiError, apiFetch } from "@/lib/api";
 import { formatInt, formatPct } from "@/lib/format";
 import type { DatasetProfile } from "@/lib/types";
 
-import { redescribe } from "./actions";
+import { redescribe, reprofile } from "./actions";
 
 export default async function DatasetProfilePage(
   props: PageProps<"/projects/[id]/datasets/[datasetId]">,
@@ -42,6 +48,7 @@ export default async function DatasetProfilePage(
     throw e;
   }
   const { dataset, table, warnings, columns } = data;
+  const working = ["queued", "loading", "profiling"].includes(dataset.status);
   const original = new Map(
     columns.map((c) => [c.name, c.original_name ?? c.name]),
   );
@@ -64,6 +71,7 @@ export default async function DatasetProfilePage(
     <div className="flex flex-col gap-8">
       <AutoRefresh
         active={
+          working ||
           dataset.describe_status === "pending" ||
           dataset.describe_status === "running"
         }
@@ -77,7 +85,8 @@ export default async function DatasetProfilePage(
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
           All datasets
         </Link>
-        <div className="mt-2 flex items-start justify-between gap-4">
+        {/* Phones: the buttons go on their own row, so they never squeeze out the name. */}
+        <div className="mt-2 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="bg-brand-soft text-brand-fg grid h-10 w-10 shrink-0 place-items-center rounded-xl">
               <FileSpreadsheet className="h-5 w-5" aria-hidden />
@@ -86,7 +95,7 @@ export default async function DatasetProfilePage(
               {dataset.original_filename}
             </h2>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
             {dataset.status === "ready" && (
               <AskAboutButton
                 about={{
@@ -96,6 +105,20 @@ export default async function DatasetProfilePage(
                 }}
                 className="btn btn-sm btn-secondary"
               />
+            )}
+            {dataset.status === "ready" && (
+              <form
+                data-edit
+                action={reprofile.bind(null, Number(id), Number(datasetId))}
+              >
+                <button
+                  className="btn btn-sm btn-secondary"
+                  title="Profile this table again with the current checks. The data and the column descriptions stay as they are."
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                  Re-profile
+                </button>
+              </form>
             )}
             {dataset.status === "ready" || dataset.status === "failed" ? (
               <ConfirmDialog
@@ -126,10 +149,23 @@ export default async function DatasetProfilePage(
         </p>
       </div>
 
+      {dataset.status === "ready" && dataset.error && (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+        >
+          {dataset.error.slice(0, 500)} The previous profile is shown.
+        </p>
+      )}
+
       {dataset.status !== "ready" ? (
-        <p className="text-muted">
-          This dataset is {dataset.status}. The profile appears when it is
-          ready.
+        <p className="text-muted flex items-center gap-2">
+          {working && (
+            <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
+          )}
+          {dataset.status === "profiling" || dataset.status === "queued"
+            ? "Profiling this dataset. The page updates when it is done."
+            : `This dataset is ${dataset.status}. The profile appears when it is ready.`}
         </p>
       ) : (
         <>
