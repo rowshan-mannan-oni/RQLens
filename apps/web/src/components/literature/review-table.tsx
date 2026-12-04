@@ -18,6 +18,8 @@ import {
   Plus,
   RotateCw,
   Search,
+  Sparkles,
+  SquarePen,
   Trash2,
   Undo2,
   X,
@@ -36,17 +38,25 @@ import {
   addColumn,
   deleteColumn,
   deleteTable,
-  editCell,
+  fillWithAI,
   renameTable,
   reorderColumns,
   relatedPapers,
   rerun,
   revertCell,
   reviewCell,
+  setCell,
   updateColumn,
 } from "@/app/projects/[id]/literature/actions";
 import type { ActionState } from "@/components/confirm-dialog";
+import {
+  editText,
+  isEmpty,
+  parseText,
+  valueText,
+} from "@/components/literature/cell-value";
 import { PdfReader } from "@/components/literature/pdf-reader";
+import { useStored } from "@/lib/use-stored";
 import { CommentThread } from "@/components/sharing/comment-thread";
 import type {
   CellValue,
@@ -68,58 +78,6 @@ const CLAMP_CHARS = 240;
 
 type Filter = "all" | "attention" | "not_found" | "edited";
 type Open = { paperId: number; key: string; index: number } | null;
-
-function valueText(v: CellValue): string {
-  if (v == null) return "";
-  if (Array.isArray(v)) return v.join("; ");
-  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(v);
-  return v;
-}
-
-const STORAGE_EVENT = "rqlens-storage";
-
-function subscribeStorage(callback: () => void) {
-  window.addEventListener("storage", callback);
-  window.addEventListener(STORAGE_EVENT, callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener(STORAGE_EVENT, callback);
-  };
-}
-
-/** A value kept in localStorage per browser (column widths, pinned columns). */
-function useStored<T>(key: string, initial: T): [T, (v: T) => void] {
-  const raw = useSyncExternalStore(
-    subscribeStorage,
-    () => {
-      try {
-        return localStorage.getItem(key);
-      } catch {
-        return null;
-      }
-    },
-    () => null,
-  );
-  // Used when storage is unavailable (private mode), so changes still apply this session.
-  const [local, setLocal] = useState<T | undefined>(undefined);
-  const stored = useMemo(() => {
-    try {
-      return raw ? (JSON.parse(raw) as T) : initial;
-    } catch {
-      return initial;
-    }
-  }, [raw, initial]);
-  return [
-    local ?? stored,
-    (v: T) => {
-      setLocal(v);
-      try {
-        localStorage.setItem(key, JSON.stringify(v));
-        window.dispatchEvent(new Event(STORAGE_EVENT));
-      } catch {}
-    },
-  ];
-}
 
 function subscribeResize(callback: () => void) {
   window.addEventListener("resize", callback);
@@ -278,13 +236,24 @@ export function ReviewTableView({
   }, [table.papers, table.columns, cells, query, filter, sort, related]);
 
   const counts = useMemo(() => {
-    const c = { done: 0, running: 0, unverified: 0, not_found: 0, failed: 0 };
+    const c = {
+      done: 0,
+      running: 0,
+      unverified: 0,
+      not_found: 0,
+      failed: 0,
+      empty: 0,
+    };
     for (const cell of table.cells) {
       if (cell.status === "queued" || cell.status === "running") c.running++;
       else c[cell.status]++;
     }
+    for (const p of table.papers)
+      if (p.status === "ready")
+        for (const col of table.columns)
+          if (isEmpty(cells.get(`${p.id}:${col.key}`))) c.empty++;
     return c;
-  }, [table.cells]);
+  }, [table.cells, table.papers, table.columns, cells]);
 
   const openPaper = open
     ? table.papers.find((p) => p.id === open.paperId)
@@ -349,6 +318,14 @@ export function ReviewTableView({
         </p>
       )}
 
+      {table.papers.length > 0 && table.cells.length === 0 && (
+        <p className="card bg-brand-soft/40 text-muted px-4 py-3 text-sm">
+          This table is empty. Click a paper&rsquo;s title to read it beside its
+          extraction form and fill the fields in by hand, or use{" "}
+          <span className="text-fg font-medium">Fill with AI</span> to have the
+          AI fill every paper; you can check and correct its values after.
+        </p>
+      )}
       {table.papers.length === 0 ? (
         <div className="card text-muted px-6 py-10 text-center text-sm">
           No papers yet.{" "}
@@ -475,7 +452,13 @@ export function ReviewTableView({
                   >
                     <PaperHeader
                       projectId={projectId}
+                      tableId={table.id}
                       paper={p}
+                      onFill={() =>
+                        run(() =>
+                          fillWithAI(projectId, table.id, { paper_id: p.id }),
+                        )
+                      }
                       onRerun={() =>
                         run(() =>
                           rerun(projectId, table.id, { paper_id: p.id }),
@@ -511,9 +494,17 @@ export function ReviewTableView({
                         onCite={(index) =>
                           setOpen({ paperId: p.id, key: c.key, index })
                         }
-                        onEdit={(value, cellId) =>
+                        onEdit={(value) =>
                           run(() =>
-                            editCell(projectId, table.id, cellId, value),
+                            setCell(projectId, table.id, p.id, c.key, value),
+                          )
+                        }
+                        onFill={() =>
+                          run(() =>
+                            fillWithAI(projectId, table.id, {
+                              paper_id: p.id,
+                              column_key: c.key,
+                            }),
                           )
                         }
                         onRevert={(cellId) =>
@@ -612,6 +603,7 @@ function Toolbar({
     unverified: number;
     not_found: number;
     failed: number;
+    empty: number;
   };
   pending: boolean;
   run: (fn: () => Promise<ActionState>) => void;
@@ -681,6 +673,9 @@ function Toolbar({
           {counts.failed > 0 && (
             <span className="badge badge-danger">{counts.failed} failed</span>
           )}
+          {counts.empty > 0 && (
+            <span className="badge badge-neutral">{counts.empty} empty</span>
+          )}
           <span className="badge badge-neutral">
             {counts.not_found} not found
           </span>
@@ -732,11 +727,35 @@ function Toolbar({
           <button
             data-edit
             type="button"
+            className="btn btn-primary btn-sm"
+            disabled={pending || counts.empty === 0}
+            title={
+              counts.empty === 0
+                ? "Every field already has a value"
+                : "The AI fills the fields that have no value yet"
+            }
+            onClick={() => {
+              if (
+                confirm(
+                  `Fill ${counts.empty} empty field${counts.empty === 1 ? "" : "s"} with AI? Values you entered are not changed.`,
+                )
+              )
+                run(() => fillWithAI(projectId, table.id, {}));
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+            Fill with AI
+          </button>
+          <button
+            data-edit
+            type="button"
             className="btn btn-secondary btn-sm"
             disabled={pending}
             onClick={() => {
               if (
-                confirm("Re-run every cell? Cells you edited keep your value.")
+                confirm(
+                  "Run the AI again on every field it filled? Values you entered are kept.",
+                )
               )
                 run(() => rerun(projectId, table.id, {}));
             }}
@@ -1165,20 +1184,35 @@ function AddColumnButton({
 
 function PaperHeader({
   projectId,
+  tableId,
   paper: p,
+  onFill,
   onRerun,
 }: {
   projectId: number;
+  tableId: number;
   paper: Paper;
+  onFill: () => void;
   onRerun: () => void;
 }) {
   const authors = p.authors_json ?? [];
+  const formHref = `/projects/${projectId}/literature/${tableId}/papers/${p.id}`;
   return (
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1">
-        <p className="line-clamp-3 font-medium" title={p.title ?? p.filename}>
-          {p.title ?? p.filename}
-        </p>
+        {p.status === "ready" ? (
+          <Link
+            href={formHref}
+            className="hover:text-brand line-clamp-3 font-medium hover:underline"
+            title={`Open ${p.title ?? p.filename} beside its extraction form`}
+          >
+            {p.title ?? p.filename}
+          </Link>
+        ) : (
+          <p className="line-clamp-3 font-medium" title={p.title ?? p.filename}>
+            {p.title ?? p.filename}
+          </p>
+        )}
         <p className="text-muted mt-0.5 truncate text-xs">
           {authors.length > 0 &&
             `${authors[0].split(" ").slice(-1)[0]}${authors.length > 1 ? " et al." : ""}`}
@@ -1204,6 +1238,15 @@ function PaperHeader({
       >
         {(close) => (
           <>
+            {p.status === "ready" && (
+              <Link
+                href={formHref}
+                className="hover:bg-surface-3 flex items-center gap-2 rounded-md px-2.5 py-1.5"
+              >
+                <SquarePen className="h-3.5 w-3.5" aria-hidden />
+                Extract with the PDF
+              </Link>
+            )}
             <a
               href={`/api/projects/${projectId}/papers/${p.id}/file`}
               target="_blank"
@@ -1214,11 +1257,18 @@ function PaperHeader({
               Open PDF
             </a>
             <MenuItem
+              icon={Sparkles}
+              disabled={p.status !== "ready"}
+              onClick={() => (close(), onFill())}
+            >
+              Fill empty fields with AI
+            </MenuItem>
+            <MenuItem
               icon={RotateCw}
               disabled={p.status !== "ready"}
               onClick={() => (close(), onRerun())}
             >
-              Re-run this paper
+              Run the AI again on this paper
             </MenuItem>
           </>
         )}
@@ -1234,6 +1284,7 @@ function CellView({
   active,
   onCite,
   onEdit,
+  onFill,
   onRevert,
   onReview,
   onRerun,
@@ -1249,7 +1300,8 @@ function CellView({
   cell: ReviewCell | undefined;
   active: boolean;
   onCite: (index: number) => void;
-  onEdit: (value: CellValue, cellId: number) => void;
+  onEdit: (value: CellValue) => void;
+  onFill: () => void;
   onRevert: (cellId: number) => void;
   onReview: (cellId: number, d: "accepted" | "rejected" | null) => void;
   onRerun: () => void;
@@ -1267,7 +1319,7 @@ function CellView({
           : "Waiting for the paper…"}
       </span>
     );
-  if (!cell || cell.status === "queued" || cell.status === "running")
+  if (cell && (cell.status === "queued" || cell.status === "running"))
     return (
       <div className="flex flex-col gap-1.5" aria-label="Filling">
         <span className="bg-surface-3 h-3 w-4/5 animate-pulse rounded" />
@@ -1279,13 +1331,38 @@ function CellView({
     return (
       <CellEditor
         column={column}
-        value={cell.value_json}
+        value={cell?.value_json ?? null}
         onCancel={() => setEditing(false)}
         onSave={(v) => {
           setEditing(false);
-          onEdit(v, cell.id);
+          onEdit(v);
         }}
       />
+    );
+
+  if (!cell)
+    return (
+      <div className="group/cell relative min-h-5">
+        <span className="text-subtle text-xs">–</span>
+        <Popover
+          label="Cell options"
+          className="absolute -top-1 -right-1 opacity-0 group-hover/cell:opacity-100 focus-within:opacity-100"
+        >
+          {(close) => (
+            <>
+              <MenuItem
+                icon={Pencil}
+                onClick={() => (close(), setEditing(true))}
+              >
+                Enter value
+              </MenuItem>
+              <MenuItem icon={Sparkles} onClick={() => (close(), onFill())}>
+                Fill with AI
+              </MenuItem>
+            </>
+          )}
+        </Popover>
+      </div>
     );
 
   const citations: Citation[] = cell.citations_json ?? [];
@@ -1359,7 +1436,9 @@ function CellView({
           </span>
         )}
         {cell.source === "user" && (
-          <span className="badge badge-neutral">Edited</span>
+          <span className="badge badge-neutral">
+            {cell.ai_json ? "Edited" : "By hand"}
+          </span>
         )}
         {cell.source === "metadata" && citations.length === 0 && (
           <span className="badge badge-neutral" title={cell.note ?? undefined}>
@@ -1478,27 +1557,8 @@ function CellEditor({
   onSave: (v: CellValue) => void;
   onCancel: () => void;
 }) {
-  const initial =
-    column.kind === "list" && Array.isArray(value)
-      ? value.join("\n")
-      : valueText(value);
-  const [text, setText] = useState(initial);
-  const save = () => {
-    const t = text.trim();
-    if (!t) return onSave(null);
-    if (column.kind === "list")
-      return onSave(
-        t
-          .split("\n")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      );
-    if (column.kind === "number") {
-      const n = Number(t.replace(/,/g, ""));
-      return onSave(Number.isFinite(n) ? n : t);
-    }
-    onSave(t);
-  };
+  const [text, setText] = useState(editText(column, value));
+  const save = () => onSave(parseText(column, text));
   return (
     <form
       className="flex flex-col gap-2"
@@ -1544,7 +1604,7 @@ function CellEditor({
         </button>
       </div>
       <p className="text-subtle text-xs">
-        Your value is kept when the table is re-run.
+        The AI never overwrites a value you enter.
       </p>
     </form>
   );

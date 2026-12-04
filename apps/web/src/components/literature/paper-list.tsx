@@ -8,8 +8,10 @@ import {
   Pencil,
   RotateCw,
   ScanText,
+  SquarePen,
   Trash2,
 } from "lucide-react";
+import Link from "next/link";
 import { useActionState, useId, useRef, useTransition } from "react";
 
 import {
@@ -19,7 +21,7 @@ import {
 } from "@/app/projects/[id]/literature/actions";
 import type { ActionState } from "@/components/confirm-dialog";
 import { formatBytes } from "@/lib/format";
-import type { Paper } from "@/lib/types";
+import type { Paper, ReviewTableSummary } from "@/lib/types";
 
 const STATUS: Record<Paper["status"], { label: string; className: string }> = {
   queued: { label: "Waiting", className: "badge-neutral" },
@@ -32,9 +34,11 @@ const STATUS: Record<Paper["status"], { label: string; className: string }> = {
 export function PaperList({
   projectId,
   papers,
+  tables,
 }: {
   projectId: number;
   papers: Paper[];
+  tables: ReviewTableSummary[];
 }) {
   const groups = new Map<string, Paper[]>();
   for (const p of papers) {
@@ -54,7 +58,12 @@ export function PaperList({
           )}
           <ul className="divide-line divide-y">
             {items.map((p) => (
-              <PaperRow key={p.id} projectId={projectId} paper={p} />
+              <PaperRow
+                key={p.id}
+                projectId={projectId}
+                paper={p}
+                tables={tables}
+              />
             ))}
           </ul>
         </section>
@@ -66,9 +75,11 @@ export function PaperList({
 function PaperRow({
   projectId,
   paper: p,
+  tables,
 }: {
   projectId: number;
   paper: Paper;
+  tables: ReviewTableSummary[];
 }) {
   const [pending, start] = useTransition();
   const status = STATUS[p.status];
@@ -111,6 +122,9 @@ function PaperRow({
         >
           OCR
         </span>
+      )}
+      {p.status === "ready" && tables.length > 0 && (
+        <ExtractLink projectId={projectId} paper={p} tables={tables} />
       )}
       <span className={`badge ${status.className} shrink-0`}>
         {(p.status === "queued" || p.status === "parsing") && (
@@ -242,5 +256,61 @@ function MetadataDialog({
         </form>
       </dialog>
     </>
+  );
+}
+
+/** Opens the paper beside its extraction form; asks which table when there are several. */
+function ExtractLink({
+  projectId,
+  paper,
+  tables,
+}: {
+  projectId: number;
+  paper: Paper;
+  tables: ReviewTableSummary[];
+}) {
+  const href = (tableId: number) =>
+    `/projects/${projectId}/literature/${tableId}/papers/${paper.id}`;
+  const label = (
+    <>
+      <SquarePen className="h-3.5 w-3.5" aria-hidden />
+      <span className="hidden sm:inline">Extract</span>
+    </>
+  );
+  if (tables.length === 1)
+    return (
+      <Link
+        href={href(tables[0].id)}
+        className="btn btn-secondary btn-sm shrink-0"
+        title={`Extract this paper with the PDF open (${tables[0].name})`}
+        aria-label={`Extract ${paper.title ?? paper.filename}`}
+      >
+        {label}
+      </Link>
+    );
+  return (
+    <details className="relative shrink-0">
+      <summary
+        className="btn btn-secondary btn-sm list-none"
+        title="Extract this paper with the PDF open"
+        aria-label={`Extract ${paper.title ?? paper.filename}`}
+      >
+        {label}
+      </summary>
+      <div className="card shadow-pop absolute right-0 z-40 mt-1 flex w-56 flex-col p-1 text-sm">
+        <p className="text-subtle px-2.5 pt-1 pb-1.5 text-xs">
+          Into which table?
+        </p>
+        {tables.map((t) => (
+          <Link
+            key={t.id}
+            href={href(t.id)}
+            className="hover:bg-surface-3 truncate rounded-md px-2.5 py-1.5"
+          >
+            {t.name}
+          </Link>
+        ))}
+      </div>
+    </details>
   );
 }

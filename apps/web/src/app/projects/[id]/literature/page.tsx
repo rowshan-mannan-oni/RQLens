@@ -1,4 +1,4 @@
-import { ArrowRight, BadgeCheck, Quote, Table2 } from "lucide-react";
+import { ArrowRight, BadgeCheck, Quote, SquarePen, Table2 } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -56,8 +56,9 @@ export default async function LiteraturePage(
             Literature review
           </h2>
           <p className="lead mt-1 max-w-3xl">
-            Upload your papers and the AI fills a review table, one row per
-            paper. Every value cites the sentences it came from: click a
+            Upload your papers and make a review table, one row per paper. Fill
+            it in by hand with each paper open beside its form, or let the AI
+            fill it. Every AI value cites the sentences it came from: click a
             citation to open the PDF at that page with the sentence highlighted.
             Citations are checked against the paper, and anything that fails the
             check is marked unverified.
@@ -69,10 +70,14 @@ export default async function LiteraturePage(
             <h3 className="section-title">Tables</h3>
             <ul className="grid gap-3 sm:grid-cols-2">
               {tables.map((t) => (
-                <li key={t.id}>
+                <li
+                  key={t.id}
+                  className="card group hover:border-brand/50 relative flex flex-col gap-3 p-4 transition"
+                >
                   <Link
                     href={`/projects/${projectId}/literature/${t.id}`}
-                    className="card group hover:border-brand/50 flex items-center gap-3 p-4 transition"
+                    // The whole card opens the table; the button below sits above this link.
+                    className="flex items-center gap-3 after:absolute after:inset-0"
                   >
                     <span className="bg-brand-soft text-brand-fg grid h-9 w-9 shrink-0 place-items-center rounded-lg">
                       <Table2 className="h-4 w-4" aria-hidden />
@@ -91,6 +96,16 @@ export default async function LiteraturePage(
                       aria-hidden
                     />
                   </Link>
+                  {ready > 0 && (
+                    <Link
+                      href={`/projects/${projectId}/literature/${t.id}/papers`}
+                      className="btn btn-secondary btn-sm relative z-10 self-start"
+                      title="Read each paper beside its form; opens the first paper with empty fields"
+                    >
+                      <SquarePen className="h-3.5 w-3.5" aria-hidden />
+                      Extract with PDF
+                    </Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -108,7 +123,7 @@ export default async function LiteraturePage(
           </div>
           <PaperUpload projectId={projectId} />
           {papers.length > 0 && (
-            <PaperList projectId={projectId} papers={papers} />
+            <PaperList projectId={projectId} papers={papers} tables={tables} />
           )}
         </section>
       </div>

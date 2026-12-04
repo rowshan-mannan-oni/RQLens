@@ -14,6 +14,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Citation, Paper, PassageInfo } from "@/lib/types";
 
+import "./pdf-text-layer.css";
+
 // PDF.js is loaded on demand in the browser only; documents and passages are cached per paper.
 // The legacy build includes polyfills: the modern one needs JavaScript features that many
 // current browsers lack.
@@ -93,6 +95,9 @@ function markQuote(text: string, quote: string) {
   return text;
 }
 
+type Rect = [number, number, number, number];
+type Mark = { r: Rect; current: boolean; key: string };
+
 export function PdfReader({
   projectId,
   paper,
@@ -108,21 +113,21 @@ export function PdfReader({
   citations: Citation[];
   index: number;
   onIndex: (i: number) => void;
-  onClose: () => void;
+  onClose?: () => void; // no close button when the reader is part of the page
 }) {
   const citation = citations[index];
   const [passages, setPassages] = useState<Map<number, PassageInfo> | null>(
     null,
   );
-  const [page, setPage] = useState(citation?.page ?? 1);
-  const [pageCount, setPageCount] = useState(paper.page_count ?? 1);
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [aspect, setAspect] = useState(11 / 8.5); // page height / width, until page 1 is read
   const [error, setError] = useState<string | null>(null);
-  const [rendering, setRendering] = useState(true);
-  const [size, setSize] = useState<{ w: number; h: number; scale: number }>();
-  const canvas = useRef<HTMLCanvasElement>(null);
+  const [width, setWidth] = useState(0);
+  const [page, setPage] = useState(citation?.page ?? 1); // the page in view
+  const [jump, setJump] = useState(0); // bumped to scroll to the current citation
   const frame = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
+  const pages = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
     let live = true;
@@ -134,13 +139,23 @@ export function PdfReader({
     };
   }, [projectId, paper.id]);
 
-  // Jump to the citation's page whenever another citation is shown.
-  const citationKey = `${paper.id}:${citation?.label}:${index}`;
-  const [shown, setShown] = useState(citationKey);
-  if (shown !== citationKey) {
-    setShown(citationKey);
-    if (citation?.page) setPage(citation.page);
-  }
+  useEffect(() => {
+    let live = true;
+    getDoc(fileUrl(projectId, paper.id))
+      .then(async (d) => {
+        const first = (await d.getPage(1)).getViewport({ scale: 1 });
+        if (!live) return;
+        setAspect(first.height / first.width);
+        setDoc(d);
+      })
+      .catch(
+        (e: Error) =>
+          live && setError(`The PDF could not be shown: ${e.message}`),
+      );
+    return () => {
+      live = false;
+    };
+  }, [projectId, paper.id]);
 
   useEffect(() => {
     const el = frame.current;
@@ -152,68 +167,53 @@ export function PdfReader({
     return () => ro.disconnect();
   }, []);
 
+  // Scroll to the citation's page whenever another citation is shown.
+  const citationKey = `${paper.id}:${citation?.label}:${index}`;
+  const [shown, setShown] = useState<string | null>(null);
+  if (citation?.page && doc && width && shown !== citationKey) {
+    setShown(citationKey);
+    setJump(jump + 1);
+  }
   useEffect(() => {
-    if (!width || !canvas.current) return;
-    let task: RenderTask | null = null;
-    let live = true;
-    setRendering(true);
-    getDoc(fileUrl(projectId, paper.id))
-      .then(async (doc) => {
-        if (!live) return;
-        setPageCount(doc.numPages);
-        const p = await doc.getPage(Math.min(Math.max(page, 1), doc.numPages));
-        const base = p.getViewport({ scale: 1 });
-        const scale = width / base.width;
-        const viewport = p.getViewport({ scale });
-        const ratio = window.devicePixelRatio || 1;
-        const el = canvas.current!;
-        el.width = Math.floor(viewport.width * ratio);
-        el.height = Math.floor(viewport.height * ratio);
-        el.style.width = `${viewport.width}px`;
-        el.style.height = `${viewport.height}px`;
-        task = p.render({
-          canvas: el,
-          viewport,
-          transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
-        });
-        await task.promise;
-        if (!live) return;
-        setSize({ w: viewport.width, h: viewport.height, scale });
-        setError(null);
-      })
-      .catch((e: Error) => {
-        if (live && e?.name !== "RenderingCancelledException")
-          setError(`The PDF could not be shown: ${e.message}`);
-      })
-      .finally(() => live && setRendering(false));
-    return () => {
-      live = false;
-      task?.cancel();
-    };
-  }, [projectId, paper.id, page, width]);
+    if (!jump || !citation?.page) return;
+    pages.current[citation.page - 1]?.scrollIntoView({ block: "start" });
+    // The page then scrolls its highlight to the middle once drawn (see PdfPage).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jump]);
 
   const current = citation?.passage_id
     ? passages?.get(citation.passage_id)
     : undefined;
 
-  // Highlights on the visible page: the current citation strongly, the cell's others lightly.
-  const highlights = useMemo(() => {
-    if (!passages || !size) return [];
-    return citations.flatMap((c, i) => {
+  // Highlights by page: the current citation strongly, the cell's others lightly.
+  const marks = useMemo(() => {
+    const m = new Map<number, Mark[]>();
+    if (!passages) return m;
+    citations.forEach((c, i) => {
       const p = c.passage_id ? passages.get(c.passage_id) : undefined;
-      if (!p || p.page !== page) return [];
-      return p.rects_json.map((r, j) => ({
-        r,
-        current: i === index,
-        key: `${i}-${j}`,
-      }));
+      if (!p) return;
+      const list = m.get(p.page) ?? [];
+      p.rects_json.forEach((r, j) =>
+        list.push({ r, current: i === index, key: `${i}-${j}` }),
+      );
+      m.set(p.page, list);
     });
-  }, [passages, size, citations, page, index]);
+    return m;
+  }, [passages, citations, index]);
 
-  useEffect(() => {
-    const target = scroller.current?.querySelector("[data-current='true']");
-    target?.scrollIntoView({ block: "center", behavior: "smooth" });
-  }, [highlights]);
+  // Which page is in view: the last one whose top is above the middle of the reader.
+  function trackPage() {
+    const box = scroller.current;
+    if (!box) return;
+    const middle = box.getBoundingClientRect().top + box.clientHeight / 2;
+    let n = 1;
+    pages.current.forEach((el, i) => {
+      if (el && el.getBoundingClientRect().top <= middle) n = i + 1;
+    });
+    if (n !== page) setPage(n);
+  }
+
+  const pageCount = doc?.numPages ?? paper.page_count ?? 1;
 
   return (
     <aside
@@ -230,6 +230,12 @@ export function PdfReader({
             {paper.title ?? paper.filename}
           </p>
         </div>
+        <span className="text-muted mt-1 flex shrink-0 items-center gap-1.5 text-xs tabular-nums">
+          {!doc && !error && (
+            <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
+          )}
+          Page {page} of {pageCount}
+        </span>
         <a
           href={fileUrl(projectId, paper.id)}
           target="_blank"
@@ -239,14 +245,16 @@ export function PdfReader({
         >
           <ExternalLink className="h-4 w-4" aria-hidden />
         </a>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={onClose}
-          aria-label="Close reader"
-        >
-          <X className="h-4 w-4" aria-hidden />
-        </button>
+        {onClose && (
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={onClose}
+            aria-label="Close reader"
+          >
+            <X className="h-4 w-4" aria-hidden />
+          </button>
+        )}
       </header>
 
       {citation && (
@@ -300,33 +308,10 @@ export function PdfReader({
         </div>
       )}
 
-      <div className="border-line text-muted flex items-center justify-between border-b px-4 py-1.5 text-xs">
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          disabled={page <= 1}
-          onClick={() => setPage(page - 1)}
-        >
-          <ChevronLeft className="h-4 w-4" aria-hidden /> Page
-        </button>
-        <span className="flex items-center gap-1.5">
-          {rendering && (
-            <LoaderCircle className="h-3 w-3 animate-spin" aria-hidden />
-          )}
-          Page {page} of {pageCount}
-        </span>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          disabled={page >= pageCount}
-          onClick={() => setPage(page + 1)}
-        >
-          Page <ChevronRight className="h-4 w-4" aria-hidden />
-        </button>
-      </div>
-
+      {/* Every page, one under the other: scroll to read. Pages draw as they come near. */}
       <div
         ref={scroller}
+        onScroll={trackPage}
         className="bg-surface-3 min-h-0 flex-1 overflow-auto p-3"
       >
         {error && (
@@ -336,29 +321,164 @@ export function PdfReader({
         )}
         <div
           ref={frame}
-          className="relative mx-auto w-full max-w-3xl bg-white shadow-sm"
+          className="mx-auto flex w-full max-w-3xl flex-col gap-3"
         >
-          <canvas ref={canvas} className="block" />
-          {size &&
-            highlights.map(({ r, current: isCurrent, key }) => (
-              <span
-                key={key}
-                data-current={isCurrent}
-                className={`pointer-events-none absolute rounded-[2px] mix-blend-multiply ${
-                  isCurrent
-                    ? "bg-amber-300/60 ring-2 ring-amber-500/70"
-                    : "bg-sky-300/40"
-                }`}
-                style={{
-                  left: r[0] * size.scale - 1,
-                  top: r[1] * size.scale - 1,
-                  width: (r[2] - r[0]) * size.scale + 2,
-                  height: (r[3] - r[1]) * size.scale + 2,
+          {doc &&
+            width > 0 &&
+            Array.from({ length: doc.numPages }, (_, i) => (
+              <PdfPage
+                key={i}
+                ref={(el) => {
+                  pages.current[i] = el;
                 }}
+                doc={doc}
+                number={i + 1}
+                width={width}
+                aspect={aspect}
+                root={scroller}
+                marks={marks.get(i + 1)}
+                focus={citation?.page === i + 1 ? jump : 0}
               />
             ))}
         </div>
       </div>
     </aside>
+  );
+}
+
+/** One page: drawn on a canvas with its text laid over it (selectable, copyable) and the
+ * citation highlights on top. Draws once it comes near the visible part of the reader. */
+function PdfPage({
+  ref,
+  doc,
+  number,
+  width,
+  aspect,
+  root,
+  marks,
+  focus,
+}: {
+  ref: (el: HTMLDivElement | null) => void;
+  doc: PDFDocumentProxy;
+  number: number;
+  width: number;
+  aspect: number;
+  root: React.RefObject<HTMLDivElement | null>;
+  marks: Mark[] | undefined;
+  focus: number; // when it changes (and is not 0), scroll the current highlight into view
+}) {
+  const box = useRef<HTMLDivElement | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  const [size, setSize] = useState<{ h: number; scale: number } | null>(null);
+  const [drawing, setDrawing] = useState(false);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el || near) return;
+    const io = new IntersectionObserver(
+      ([e]) => e.isIntersecting && setNear(true),
+      { root: root.current, rootMargin: "800px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [near, root]);
+
+  useEffect(() => {
+    if (!near || !canvas.current || !text.current) return;
+    let live = true;
+    let task: RenderTask | null = null;
+    let layer: { cancel(): void } | null = null;
+    setDrawing(true);
+    (async () => {
+      const pdfjs = await loadPdfJs();
+      const p = await doc.getPage(number);
+      if (!live) return;
+      const scale = width / p.getViewport({ scale: 1 }).width;
+      const viewport = p.getViewport({ scale });
+      const ratio = window.devicePixelRatio || 1;
+      const el = canvas.current!;
+      el.width = Math.floor(viewport.width * ratio);
+      el.height = Math.floor(viewport.height * ratio);
+      el.style.width = `${viewport.width}px`;
+      el.style.height = `${viewport.height}px`;
+      task = p.render({
+        canvas: el,
+        viewport,
+        transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+      });
+      await task.promise;
+      if (!live) return;
+      setSize({ h: viewport.height, scale });
+      const div = text.current!;
+      div.replaceChildren();
+      div.style.setProperty("--total-scale-factor", String(scale));
+      div.style.setProperty("--scale-round-x", "1px");
+      div.style.setProperty("--scale-round-y", "1px");
+      const tl = new pdfjs.TextLayer({
+        textContentSource: p.streamTextContent(),
+        container: div,
+        viewport,
+      });
+      layer = tl;
+      await tl.render();
+    })()
+      .catch((e: Error) => {
+        if (live && e?.name !== "RenderingCancelledException")
+          console.error(`Page ${number} could not be drawn`, e);
+      })
+      .finally(() => live && setDrawing(false));
+    return () => {
+      live = false;
+      task?.cancel();
+      layer?.cancel();
+    };
+  }, [near, doc, number, width]);
+
+  useEffect(() => {
+    if (!focus || !size) return;
+    box.current
+      ?.querySelector("[data-current='true']")
+      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focus, size]);
+
+  return (
+    <div
+      ref={(el) => {
+        box.current = el;
+        ref(el);
+      }}
+      className="relative bg-white shadow-sm"
+      style={{ width, height: size?.h ?? width * aspect }}
+      aria-label={`Page ${number}`}
+    >
+      <canvas ref={canvas} className="block" />
+      <div ref={text} className="textLayer" />
+      {drawing && !size && (
+        <LoaderCircle
+          className="text-subtle absolute top-1/2 left-1/2 h-5 w-5 -translate-1/2 animate-spin"
+          aria-hidden
+        />
+      )}
+      {size &&
+        marks?.map(({ r, current: isCurrent, key }) => (
+          <span
+            key={key}
+            data-current={isCurrent}
+            className={`pointer-events-none absolute z-[2] rounded-[2px] mix-blend-multiply ${
+              isCurrent
+                ? "bg-amber-300/60 ring-2 ring-amber-500/70"
+                : "bg-sky-300/40"
+            }`}
+            style={{
+              left: r[0] * size.scale - 1,
+              top: r[1] * size.scale - 1,
+              width: (r[2] - r[0]) * size.scale + 2,
+              height: (r[3] - r[1]) * size.scale + 2,
+            }}
+          />
+        ))}
+    </div>
   );
 }
