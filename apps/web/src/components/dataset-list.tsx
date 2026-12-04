@@ -54,6 +54,14 @@ export function DatasetList({
     );
   }
 
+  const selectable = ready.slice(0, MAX_SELECTED).map((d) => d.id);
+  const allSelected =
+    selectable.length > 0 && selectable.every((id) => selected.includes(id));
+
+  function toggleAll() {
+    setSelected(allSelected ? [] : selectable);
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {ready.length > 1 && (
@@ -80,6 +88,22 @@ export function DatasetList({
             </>
           )}
         </div>
+      )}
+      {ready.length > 1 && (
+        <label className="text-muted flex w-fit cursor-pointer items-center gap-3 px-4 text-xs">
+          <input
+            type="checkbox"
+            checked={allSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = selected.length > 0 && !allSelected;
+            }}
+            onChange={toggleAll}
+            className="h-4 w-4 shrink-0 accent-(--brand)"
+          />
+          {ready.length > MAX_SELECTED
+            ? `Select the first ${MAX_SELECTED} datasets`
+            : `Select all datasets (${ready.length})`}
+        </label>
       )}
       <ul className="card divide-line divide-y">
         {datasets.map((d) => {
