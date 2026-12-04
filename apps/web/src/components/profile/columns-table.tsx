@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 
 import { AskAboutButton } from "@/components/chat/ask-about";
@@ -113,7 +114,8 @@ export function ColumnsTable({
   }
 
   return (
-    <div className="card overflow-x-auto">
+    // A size container, so the expanded row can match the card's visible width (cqw).
+    <div className="card @container overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="border-line bg-surface-2 text-muted border-b text-xs">
           <tr>
@@ -179,10 +181,11 @@ export function ColumnsTable({
                 {isOpen && r.profile && (
                   <tr>
                     <td colSpan={7} className="bg-surface-2 px-3 py-4">
-                      {/* Inline-size containment: long content here (a 40,000-character
-                          sample) must not widen the table; it takes the width the
-                          rows above give it, and truncates or wraps inside that. */}
-                      <div className="contain-inline-size">
+                      {/* As wide as the card shows (minus the cell's padding), not the
+                          table: on a phone the table scrolls sideways, and the details
+                          stay pinned in view. Containment keeps long content (a
+                          40,000-character sample) from widening the table. */}
+                      <div className="sticky left-3 w-[calc(100cqw-1.5rem)] contain-inline-size">
                         <ColumnDetail
                           column={r.column}
                           profile={r.profile}
@@ -200,6 +203,45 @@ export function ColumnsTable({
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** Longer than this, a sample is likely cut off on one line, so it can be expanded. */
+const SAMPLE_EXPANDABLE = 80;
+
+/** One sample value: one line, cut off with "…"; click to read all of it. */
+function SampleValue({ value }: { value: string }) {
+  const [open, setOpen] = useState(false);
+  if (value.length <= SAMPLE_EXPANDABLE)
+    return <li className="truncate font-mono text-xs">{value}</li>;
+  return (
+    <li className="flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="hover:text-fg group flex min-w-0 items-baseline gap-2 text-left font-mono text-xs"
+      >
+        <ChevronRight
+          className={`text-subtle h-3 w-3 shrink-0 self-center transition-transform ${open ? "rotate-90" : ""}`}
+          aria-hidden
+        />
+        <span className={open ? "text-subtle" : "min-w-0 truncate"}>
+          {open
+            ? `${formatInt(value.length)} characters`
+            : value.slice(0, 1000)}
+        </span>
+      </button>
+      {open && (
+        // Scrolls on its own, so a very long value does not push the page down.
+        <p
+          tabIndex={0}
+          className="scroll-box max-h-64 px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap"
+        >
+          {value}
+        </p>
+      )}
+    </li>
   );
 }
 
@@ -357,9 +399,7 @@ function ColumnDetail({
           <p className="text-subtle text-xs">Sample values</p>
           <ul className="mt-1 flex flex-col gap-1 text-sm">
             {p.text.samples.map((s) => (
-              <li key={s} className="truncate font-mono text-xs">
-                {s}
-              </li>
+              <SampleValue key={s} value={s} />
             ))}
           </ul>
         </div>
