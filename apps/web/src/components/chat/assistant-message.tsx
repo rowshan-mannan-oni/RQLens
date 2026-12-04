@@ -1,8 +1,15 @@
+import { AlertTriangle, BookOpen, ShieldCheck } from "lucide-react";
+
 import { AnswerChart } from "@/components/chat/answer-chart";
 import { Markdown } from "@/components/chat/markdown";
 import { SqlBlock } from "@/components/sql-block";
 import { formatInt } from "@/lib/format";
-import type { AgentStep, ChatMessage, ChatQuery } from "@/lib/types";
+import type {
+  AgentStep,
+  ChatMessage,
+  ChatPaperCitation,
+  ChatQuery,
+} from "@/lib/types";
 
 const STOPPED: Record<string, string> = {
   tool_calls: "the limit on steps per question",
@@ -11,8 +18,15 @@ const STOPPED: Record<string, string> = {
   time: "the time limit per question",
 };
 
-export function AssistantMessage({ message }: { message: ChatMessage }) {
+export function AssistantMessage({
+  message,
+  projectId,
+}: {
+  message: ChatMessage;
+  projectId: number;
+}) {
   const { kind, grounding, stopped } = message;
+  const citations = message.paper_citations ?? [];
   return (
     // Long words (table or file names, URLs) wrap instead of widening the page on phones.
     <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
@@ -27,6 +41,10 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
       {message.charts.map((c) => (
         <AnswerChart key={c.id} chart={c} />
       ))}
+
+      {citations.length > 0 && (
+        <PaperSources projectId={projectId} citations={citations} />
+      )}
 
       {grounding && !grounding.ok && (
         <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
@@ -45,6 +63,77 @@ export function AssistantMessage({ message }: { message: ChatMessage }) {
       {(message.steps.length > 0 || message.queries.length > 0) && (
         <HowComputed message={message} />
       )}
+    </div>
+  );
+}
+
+/** The paper passages the answer cites as [R1], each quote checked against the paper. */
+function PaperSources({
+  projectId,
+  citations,
+}: {
+  projectId: number;
+  citations: ChatPaperCitation[];
+}) {
+  return (
+    <div className="card flex flex-col text-sm">
+      <p className="border-line text-muted flex items-center gap-1.5 border-b px-3 py-2 text-xs font-medium">
+        <BookOpen className="h-3.5 w-3.5" aria-hidden />
+        From your papers
+      </p>
+      <ul className="divide-line divide-y">
+        {citations.map((c, i) => {
+          const href =
+            c.paper_id != null
+              ? `/api/projects/${projectId}/papers/${c.paper_id}/file${c.page ? `#page=${c.page}` : ""}`
+              : null;
+          return (
+            <li key={i} className="flex flex-col gap-1 px-3 py-2">
+              <div className="flex items-start gap-2">
+                <span className="bg-brand-soft text-brand-fg shrink-0 rounded px-1.5 text-xs font-semibold">
+                  {c.ref}
+                </span>
+                <q className="text-fg min-w-0 flex-1 italic">{c.quote}</q>
+                {c.verified ? (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-emerald-700 dark:text-emerald-400"
+                    title="The quote was found in the paper"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
+                    Checked
+                  </span>
+                ) : (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 text-xs text-amber-700 dark:text-amber-400"
+                    title="The quote could not be found in the passage it cites"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                    Unverified
+                  </span>
+                )}
+              </div>
+              {c.paper && (
+                <p className="text-subtle pl-9 text-xs">
+                  {href ? (
+                    <a
+                      href={href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="hover:text-fg underline-offset-2 hover:underline"
+                      title="Open the PDF at this page"
+                    >
+                      {c.paper}
+                    </a>
+                  ) : (
+                    c.paper
+                  )}
+                  {c.page != null && ` · page ${c.page}`}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

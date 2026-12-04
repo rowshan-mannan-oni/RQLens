@@ -11,6 +11,7 @@ import pytest
 from api.agent.about import MAX_CHARS as ABOUT_MAX_CHARS
 from api.agent.about import About, ResolvedAbout, compose
 from api.agent.loop import Limits, Outcome, retry_after, run_agent
+from api.agent.papers import Found, Sentence
 from api.agent.tools import ColumnInfo, ProjectContext, TableInfo, ToolBox
 from api.llm.client import LLMClient
 from api.llm.tracing import TraceRecord
@@ -445,3 +446,105 @@ async def test_question_about_an_item_carries_its_facts(db: Path) -> None:
     sent = llm.requests[0]["messages"][-1]["content"]
     assert "<about>" in sent and "n = 3767" in sent and sent.endswith("How many issues?")
     assert events[-1]["outcome"].grounding["ok"] is True
+
+
+# ----- the project's papers -----
+
+SLEEP = Found(
+    paper_id=7,
+    paper="Sleep and grades — Okafor (2023)",
+    year=2023,
+    section="Results",
+    sentences=(
+        Sentence(70, "P2-S1", 3, "Of the 412 students, 61% slept less than seven hours."),
+        Sentence(71, "P2-S2", 3, "Short sleep was linked to lower grades."),
+    ),
+)
+
+
+def paper_box(db: Path, found: list[Found]) -> tuple[ToolBox, list[str]]:
+    box = make_box(db)
+    queries: list[str] = []
+
+    async def search(query: str) -> list[Found]:
+        queries.append(query)
+        return found
+
+    box.papers, box.paper_count = search, 1
+    return box, queries
+
+
+def tool_names(request: dict[str, Any]) -> list[str]:
+    return [t["function"]["name"] for t in request["tools"]]
+
+
+async def test_without_papers_the_tools_and_prompt_are_unchanged(db: Path) -> None:
+    llm = ScriptedLLM([tool_reply(("final_answer", {"answer": "No.", "kind": "answer"}))])
+    outcome, _ = await run(llm, make_box(db))
+    assert "search_papers" not in tool_names(llm.requests[0])
+    assert "search_papers" not in llm.requests[0]["messages"][0]["content"]
+    assert outcome.paper_citations == []
+
+
+async def test_search_papers_ids_are_stable_across_searches(db: Path) -> None:
+    box, queries = paper_box(db, [SLEEP])
+    first = await box.call("search_papers", {"query": "sleep students"})
+    again = await box.call("search_papers", {"query": "grades"})
+    assert [p["id"] for p in first["passages"]] == ["R1"] == [p["id"] for p in again["passages"]]
+    assert first["passages"][0]["page"] == 3 and "412 students" in first["passages"][0]["text"]
+    assert queries == ["sleep students", "grades"]
+    assert box.state.steps[0].summary == "Searched the papers for “sleep students”"
+    assert "error" in await box.call("search_papers", {"query": "?"})
+
+
+async def test_answer_cites_a_paper_with_a_checked_quote(db: Path) -> None:
+    box, _ = paper_box(db, [SLEEP])
+    answer = "In the data 666 are women; the paper reports that 61% slept less [R1]."
+    llm = ScriptedLLM(
+        [
+            tool_reply(("run_sql", {"sql": COUNT_SQL, "purpose": "count women"}),
+                       ("search_papers", {"query": "sleep"})),
+            tool_reply(("final_answer", {"answer": answer, "kind": "answer", "paper_citations": [
+                {"passage": "R1", "quote": "61% slept less than seven hours"}]})),
+        ]
+    )  # fmt: skip
+    outcome, _ = await run(llm, box)
+    assert "search_papers" in tool_names(llm.requests[0])
+    assert "search_papers" in llm.requests[0]["messages"][0]["content"]
+    assert outcome.grounding == {"ok": True, "checked": 2, "unsupported": []}
+    [cite] = outcome.paper_citations
+    assert cite["verified"] and cite["paper_id"] == 7 and cite["page"] == 3
+    assert cite["passage_id"] == 70 and cite["label"] == "P2-S1"
+
+
+async def test_a_quote_not_in_the_paper_is_sent_back_once(db: Path) -> None:
+    box, _ = paper_box(db, [SLEEP])
+    bad = {"passage": "R1", "quote": "most students slept nine hours every night"}
+    good = {"passage": "R1", "quote": "Short sleep was linked to lower grades."}
+    llm = ScriptedLLM(
+        [
+            tool_reply(("search_papers", {"query": "sleep"})),
+            tool_reply(("final_answer", {"answer": "Sleep matters [R1].", "kind": "answer",
+                                         "paper_citations": [bad]})),
+            tool_reply(("final_answer", {"answer": "Short sleep went with lower grades [R1].",
+                                         "kind": "answer", "paper_citations": [good]})),
+        ]
+    )  # fmt: skip
+    outcome, events = await run(llm, box)
+    sent_back = llm.requests[2]["messages"][-1]["content"]
+    assert "not in the passages" in sent_back and "nine hours" in sent_back
+    assert any(e.get("text") == "Checking quotes against the papers" for e in events)
+    assert [c["verified"] for c in outcome.paper_citations] == [True]
+    assert outcome.usage["grounding_retries"] == 1
+
+
+async def test_unknown_passage_is_kept_unverified_after_the_retry(db: Path) -> None:
+    box, _ = paper_box(db, [SLEEP])
+    cite = {"passage": "R9", "quote": "anything"}
+    final = ("final_answer", {"answer": "See [R9].", "kind": "answer", "paper_citations": [cite]})
+    llm = ScriptedLLM([tool_reply(final), tool_reply(final)])
+    outcome, _ = await run(llm, box)
+    assert outcome.paper_citations == [
+        {"ref": "R9", "paper_id": None, "paper": None, "passage_id": None, "label": None,
+         "page": None, "quote": "anything", "verified": False}
+    ]  # fmt: skip

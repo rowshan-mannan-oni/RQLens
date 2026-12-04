@@ -33,6 +33,20 @@ export async function createPaperChat(
   redirect(`${base(projectId)}/${chat.id}${papersSuffix(papers)}`);
 }
 
+/** Start a paper chat that asks `question` as soon as it opens (from the literature page). */
+export async function askPapers(projectId: number, formData: FormData) {
+  await requireUser();
+  const question = String(formData.get("question") ?? "").trim();
+  if (!question) redirect(base(projectId));
+  const chat = await apiFetch<Chat>(`/projects/${projectId}/paper-chats`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  redirect(
+    `${base(projectId)}/${chat.id}?q=${encodeURIComponent(question.slice(0, 2000))}`,
+  );
+}
+
 export async function deletePaperChat(
   projectId: number,
   chatId: number,

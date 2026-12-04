@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.agent.about import About, compose, resolve
 from api.agent.context import load_project_context
 from api.agent.loop import Event, Outcome, run_agent
+from api.agent.papers import database_search, ready_papers
 from api.agent.tools import ProjectContext, ToolBox, ToolError
 from api.db.models import Chat, Message, Query
 from api.db.session import get_sessionmaker
@@ -56,6 +57,8 @@ class QuestionIn(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
     # The item the question was asked from; its facts are loaded here, not sent by the browser.
     about: About | None = None
+    # Papers the answer may search and cite; None (the default) asks the data only.
+    paper_ids: list[int] | None = Field(default=None, max_length=5000)
 
 
 class AboutOut(BaseModel):
@@ -88,6 +91,9 @@ class MessageOut(BaseModel):
     usage: dict[str, Any] | None = None
     stopped: str | None = None
     about: AboutOut | None = None  # user messages asked from an item
+    paper_scope: dict[str, Any] | None = None  # user messages: {"count": n} papers chosen
+    # Passages of the project's papers the answer cites, each quote checked against the paper.
+    paper_citations: list[dict[str, Any]] = []
 
 
 class ChatDetail(BaseModel):
@@ -160,6 +166,13 @@ async def ask(
     client, no_llm = await project_llm(session, project.id)
     if client is None:
         raise HTTPException(status.HTTP_409_CONFLICT, no_llm)
+    paper_ids: list[int] = []
+    if body.paper_ids is not None:
+        paper_ids = [p.id for p in await ready_papers(session, project.id, body.paper_ids)]
+        if not paper_ids:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "None of the chosen papers has been read yet"
+            )
 
     previous = (
         await session.scalars(
@@ -178,12 +191,12 @@ async def ask(
     if chat.title == NEW_CHAT_TITLE:
         title = f"{about.label} · {question}" if about else question
         chat.title = title if len(title) <= 80 else title[:79] + "…"
-    user_message = Message(
-        chat_id=chat.id,
-        role="user",
-        content=question,
-        trace_json={"about": about.to_json()} if about else None,
-    )
+    asked: dict[str, Any] = {}
+    if about:
+        asked["about"] = about.to_json()
+    if paper_ids:
+        asked["papers"] = {"count": len(paper_ids), "paper_ids": paper_ids}
+    user_message = Message(chat_id=chat.id, role="user", content=question, trace_json=asked or None)
     reply = Message(chat_id=chat.id, role="assistant", content="", trace_json={"kind": "pending"})
     session.add_all([user_message, reply])
     await session.commit()
@@ -191,7 +204,15 @@ async def ask(
     events: asyncio.Queue[Event | None] = asyncio.Queue()
     task = asyncio.create_task(
         _answer(
-            ctx, client, queue, question, about.text() if about else None, history, reply.id, events
+            ctx,
+            client,
+            queue,
+            question,
+            about.text() if about else None,
+            history,
+            reply.id,
+            events,
+            paper_ids,
         )
     )
     _running.add(task)
@@ -218,6 +239,7 @@ async def _answer(
     history: list[dict[str, Any]],
     message_id: int,
     events: asyncio.Queue[Event | None],
+    paper_ids: list[int],
 ) -> None:
     async with get_sessionmaker()() as session:
 
@@ -236,7 +258,15 @@ async def _answer(
                 return await client.embed(texts, step="column_retrieval", project_id=ctx.project_id)
 
             retriever = ColumnRetriever(embed)
-        box = ToolBox(ctx, execute, retriever)
+        # The papers the user chose for this question: the agent may search and cite them.
+        papers = await ready_papers(session, ctx.project_id, paper_ids)
+        box = ToolBox(
+            ctx,
+            execute,
+            retriever,
+            papers=database_search(session, client, ctx.project_id, papers) if papers else None,
+            paper_count=len(papers),
+        )
         outcome: Outcome | None = None
         try:
             async for event in run_agent(client, box, question, history, about=about):
@@ -262,6 +292,7 @@ async def _answer(
                     "grounding": outcome.grounding,
                     "usage": outcome.usage,
                     "stopped": outcome.stopped,
+                    "paper_citations": outcome.paper_citations,
                 }
                 await session.commit()
                 queries = await _queries_by_message(session, [reply.id])
@@ -319,6 +350,8 @@ def _message_out(m: Message, queries: list[QueryOut]) -> MessageOut:
         grounding=trace.get("grounding"),
         usage=trace.get("usage"),
         stopped=trace.get("stopped"),
+        paper_scope={"count": scope["count"]} if (scope := trace.get("papers")) else None,
+        paper_citations=trace.get("paper_citations") or [],
         about=AboutOut(**{k: v for k, v in about.items() if k != "text"})
         if (about := trace.get("about"))
         else None,

@@ -18,6 +18,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
 from api.agent.grounding import collect_numbers
+from api.agent.papers import Found, Search
 from api.brief import ResearchBrief, research_context
 from api.ingest.names import quote
 from api.semantic.column_retrieval import ColumnRetriever
@@ -112,6 +113,7 @@ class ToolState:
     steps: list[Step] = field(default_factory=list)
     numbers: list[float] = field(default_factory=list)  # every number shown to the model
     sql_errors: int = 0
+    passages: dict[str, Found] = field(default_factory=dict)  # "R1" -> paper passage shown
 
 
 def _fn(name: str, description: str, properties: dict[str, Any], required: list[str]) -> Any:
@@ -200,14 +202,57 @@ TOOL_SPECS: list[dict[str, Any]] = [
 
 FINAL_ONLY = [t for t in TOOL_SPECS if t["function"]["name"] == "final_answer"]
 
+# Offered only when the project has papers that have been read.
+SEARCH_PAPERS = _fn(
+    "search_papers",
+    "Search the project's papers (the literature) for passages about `query`: a few "
+    "keywords or a short question. Returns passages with ids like R1 to cite.",
+    {"query": {"type": "string"}},
+    ["query"],
+)
+_FINAL = FINAL_ONLY[0]["function"]
+FINAL_WITH_PAPERS = _fn(
+    "final_answer",
+    _FINAL["description"]
+    + " When the answer uses the papers, cite them in the text as [R1] and list every "
+    "citation in paper_citations with a short exact quote from that passage.",
+    {
+        **_FINAL["parameters"]["properties"],
+        "paper_citations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "passage": {"type": "string", "description": "A passage id such as R1."},
+                    "quote": {
+                        "type": "string",
+                        "description": "Words copied exactly from that passage.",
+                    },
+                },
+                "required": ["passage", "quote"],
+            },
+        },
+    },
+    _FINAL["parameters"]["required"],
+)
+
 
 class ToolBox:
     def __init__(
-        self, ctx: ProjectContext, execute: Execute, retriever: ColumnRetriever | None = None
+        self,
+        ctx: ProjectContext,
+        execute: Execute,
+        retriever: ColumnRetriever | None = None,
+        *,
+        papers: Search | None = None,
+        paper_count: int = 0,
     ) -> None:
         self.ctx = ctx
         self.execute = execute
         self.retriever = retriever or ColumnRetriever()
+        # The project's ready papers, when there are any: search_papers is offered then.
+        self.papers = papers
+        self.paper_count = paper_count
         self.state = ToolState()
         # Wide table -> columns most relevant to the question, shown in full in the schema.
         self.relevant: dict[str, list[ColumnInfo]] = {}
@@ -222,6 +267,21 @@ class ToolBox:
                 self.relevant[t.table] = [
                     r.column for r in ranked if isinstance(r.column, ColumnInfo)
                 ]
+
+    @property
+    def specs(self) -> list[dict[str, Any]]:
+        """The tools offered to the model."""
+        if self.papers is None:
+            return TOOL_SPECS
+        return [
+            *(t for t in TOOL_SPECS if t["function"]["name"] != "final_answer"),
+            SEARCH_PAPERS,
+            FINAL_WITH_PAPERS,
+        ]
+
+    @property
+    def final_specs(self) -> list[dict[str, Any]]:
+        return FINAL_ONLY if self.papers is None else [FINAL_WITH_PAPERS]
 
     # ----- schema -----
 
@@ -415,6 +475,32 @@ class ToolBox:
         )
         return {"chart_id": chart_id, "points": len(r.rows)}
 
+    # ----- papers -----
+
+    async def search_papers(self, query: str) -> dict[str, Any]:
+        if self.papers is None:
+            raise ToolError("This project has no papers to search.")
+        if not re.findall(r"[a-z0-9]{2,}", query.lower()):
+            raise ToolError("The query has no searchable words.")
+        found = await self.papers(query)
+        known = {
+            (f.paper_id, f.sentences[0].passage_id): ref for ref, f in self.state.passages.items()
+        }
+        out: list[dict[str, Any]] = []
+        for f in found:
+            ref = known.get((f.paper_id, f.sentences[0].passage_id))
+            if ref is None:
+                ref = f"R{len(self.state.passages) + 1}"
+                self.state.passages[ref] = f
+            item: dict[str, Any] = {"id": ref, "paper": f.paper, "page": f.page}
+            if f.section:
+                item["section"] = f.section
+            item["text"] = f.text
+            out.append(item)
+        if not out:
+            return {"passages": [], "note": "No passage matches; try other words."}
+        return {"passages": out}
+
     # ----- dispatch -----
 
     async def call(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -455,6 +541,9 @@ class ToolBox:
             )
             step.result = {k: v for k, v in out.items() if k != "query_id"}
             return out
+        if name == "search_papers":
+            step.summary = f"Searched the papers for “{a['query']}”"
+            return await self.search_papers(a["query"])
         if name == "make_chart":
             step.summary = f"Made a {a['type']} chart: {a['title']}"
             return self.chart(int(a["query_id"]), a["type"], a["x"], list(a["y"]), a["title"])

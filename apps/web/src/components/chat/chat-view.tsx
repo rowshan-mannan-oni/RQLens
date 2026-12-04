@@ -1,6 +1,12 @@
 "use client";
 
-import { LoaderCircle, SendHorizontal, Sparkles, X } from "lucide-react";
+import {
+  BookOpen,
+  LoaderCircle,
+  SendHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -8,8 +14,15 @@ import {
   AssistantMessage,
   StepLine,
 } from "@/components/chat/assistant-message";
+import { PaperPicker } from "@/components/literature/paper-picker";
 import { ABOUT_PARAMS } from "@/lib/chat-about";
-import type { AgentStep, ChatAbout, ChatEvent, ChatMessage } from "@/lib/types";
+import type {
+  AgentStep,
+  ChatAbout,
+  ChatEvent,
+  ChatMessage,
+  Paper,
+} from "@/lib/types";
 
 const EXAMPLES = [
   "How many rows have a missing outcome?",
@@ -44,6 +57,7 @@ const ABOUT_EXAMPLES: Record<ChatAbout["kind"], string[]> = {
 type Pending = {
   question: string;
   about: ChatAbout | null;
+  papers: number | null; // how many papers were chosen for the question
   accepted: boolean; // saved by the API and added to `messages`
   status: string;
   steps: AgentStep[];
@@ -80,6 +94,24 @@ export function ChatView({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [about, setAbout] = useState(initialAbout);
+  // The project's read papers, and those chosen for the questions (null: the data only).
+  const [papers, setPapers] = useState<Paper[]>([]);
+  const [paperIds, setPaperIds] = useState<number[] | null>(null);
+  const chosen = paperIds?.filter((id) => papers.some((p) => p.id === id));
+  const scope = chosen && chosen.length > 0 ? chosen : null;
+
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/projects/${projectId}/papers`)
+      .then((r) => (r.ok ? (r.json() as Promise<Paper[]>) : []))
+      .then((all) => {
+        if (live) setPapers(all.filter((p) => p.status === "ready"));
+      })
+      .catch(() => {}); // without the list the chat simply offers no papers
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
 
   function clearAbout() {
     setAbout(null);
@@ -104,9 +136,11 @@ export function ChatView({
   async function ask(question: string) {
     setError(null);
     const sentAbout = about;
+    const sentPapers = scope;
     setPending({
       question,
       about: sentAbout,
+      papers: sentPapers?.length ?? null,
       accepted: false,
       status: "Sending",
       steps: [],
@@ -126,6 +160,7 @@ export function ChatView({
               id: sentAbout.id,
               column: sentAbout.column ?? null,
             },
+            paper_ids: sentPapers,
           }),
         },
       );
@@ -155,6 +190,7 @@ export function ChatView({
               usage: null,
               stopped: null,
               about: sentAbout,
+              paper_scope: sentPapers ? { count: sentPapers.length } : null,
             },
           ]);
           setDraft("");
@@ -227,15 +263,25 @@ export function ChatView({
         )}
         {messages.map((m) =>
           m.role === "user" ? (
-            <UserBubble key={m.id} text={m.content} about={m.about} />
+            <UserBubble
+              key={m.id}
+              text={m.content}
+              about={m.about}
+              papers={m.paper_scope?.count ?? null}
+            />
           ) : (
-            <AssistantMessage key={m.id} message={m} />
+            <AssistantMessage key={m.id} message={m} projectId={projectId} />
           ),
         )}
         {pending && (
           <>
             {!pending.accepted && (
-              <UserBubble text={pending.question} about={pending.about} muted />
+              <UserBubble
+                text={pending.question}
+                about={pending.about}
+                papers={pending.papers}
+                muted
+              />
             )}
             <div
               className="text-muted flex flex-col gap-1.5 text-sm wrap-anywhere"
@@ -288,6 +334,14 @@ export function ChatView({
             </button>
           </p>
         )}
+        {papers.length > 0 && (
+          <PaperScope
+            papers={papers}
+            chosen={scope}
+            onChoose={setPaperIds}
+            disabled={!!pending}
+          />
+        )}
         <div className="border-line-strong bg-surface focus-within:border-brand flex items-end gap-2 rounded-xl border p-2 shadow-xs transition focus-within:ring-4 focus-within:ring-(--ring)">
           <textarea
             value={draft}
@@ -321,22 +375,98 @@ export function ChatView({
   );
 }
 
+/** Whether the next question may also use papers, and which. The data is always used. */
+function PaperScope({
+  papers,
+  chosen,
+  onChoose,
+  disabled,
+}: {
+  papers: Paper[];
+  chosen: number[] | null;
+  onChoose: (ids: number[] | null) => void;
+  disabled: boolean;
+}) {
+  const picker = (label: string) => (
+    <PaperPicker
+      papers={papers}
+      chosen={chosen}
+      onChoose={onChoose}
+      disabled={disabled}
+      label={label}
+      emptyMeans="none"
+    />
+  );
+  if (!chosen)
+    return (
+      <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        <span className="text-subtle">Answering from your data.</span>
+        <button
+          type="button"
+          className="link"
+          disabled={disabled}
+          onClick={() => onChoose(papers.map((p) => p.id))}
+        >
+          {papers.length === 1
+            ? "Also use your paper"
+            : `Also use all ${papers.length} papers`}
+        </button>
+        {papers.length > 1 && picker("Choose papers")}
+      </div>
+    );
+  const all = chosen.length === papers.length;
+  const only =
+    chosen.length === 1 ? papers.find((p) => p.id === chosen[0]) : undefined;
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <p className="bg-brand-soft text-brand-fg flex w-fit max-w-full items-center gap-1.5 rounded-full py-0.5 pr-1 pl-3">
+        <BookOpen className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">
+          Data and{" "}
+          <span className="font-medium">
+            {only
+              ? (only.title ?? only.filename)
+              : all
+                ? `all ${papers.length} papers`
+                : `${chosen.length} chosen papers`}
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={() => onChoose(null)}
+          disabled={disabled}
+          className="hover:bg-brand/15 grid h-5 w-5 shrink-0 place-items-center rounded-full"
+          aria-label="Answer from the data only"
+          title="Answer from the data only"
+        >
+          <X className="h-3 w-3" aria-hidden />
+        </button>
+      </p>
+      {picker("Change")}
+    </div>
+  );
+}
+
 function UserBubble({
   text,
   about,
+  papers,
   muted,
 }: {
   text: string;
   about?: ChatAbout | null;
+  papers?: number | null; // papers chosen for the question
   muted?: boolean;
 }) {
   return (
     <div
       className={`ml-auto flex max-w-[85%] flex-col items-end gap-1 wrap-anywhere ${muted ? "opacity-70" : ""}`}
     >
-      {about && (
+      {(about || papers) && (
         <p className="text-subtle max-w-full truncate text-xs">
-          About {about.label}
+          {about && `About ${about.label}`}
+          {about && papers ? " · " : ""}
+          {papers ? `With ${papers} paper${papers === 1 ? "" : "s"}` : ""}
         </p>
       )}
       <p className="bg-brand rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f]">

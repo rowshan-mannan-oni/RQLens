@@ -8,7 +8,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { ApiError, apiFetch } from "@/lib/api";
 import { aboutFromParams } from "@/lib/chat-about";
 import { createChat, deleteChat } from "../actions";
-import type { Chat, ChatDetail, Dataset, Project } from "@/lib/types";
+import type { Chat, ChatDetail, Dataset, Paper, Project } from "@/lib/types";
 
 export default async function ChatPage(
   props: PageProps<"/projects/[id]/chat/[chatId]">,
@@ -22,12 +22,14 @@ export default async function ChatPage(
   let chats: Chat[];
   let detail: ChatDetail;
   let datasets: Dataset[];
+  let papers: Paper[];
   try {
-    [project, chats, detail, datasets] = await Promise.all([
+    [project, chats, detail, datasets, papers] = await Promise.all([
       apiFetch<Project>(`/projects/${id}`),
       apiFetch<Chat[]>(`/projects/${id}/chats`),
       apiFetch<ChatDetail>(`/projects/${id}/chats/${chatId}`),
       apiFetch<Dataset[]>(`/projects/${id}/datasets`),
+      apiFetch<Paper[]>(`/projects/${id}/papers`),
     ]);
   } catch (e) {
     if (e instanceof ApiError && (e.status === 404 || e.status === 422))
@@ -35,6 +37,7 @@ export default async function ChatPage(
     throw e;
   }
   const ready = datasets.filter((d) => d.status === "ready");
+  const readPapers = papers.filter((p) => p.status === "ready").length;
 
   return (
     <div
@@ -88,6 +91,8 @@ export default async function ChatPage(
                 {project.share_samples ? ", masked example values" : ""} and up
                 to 50 rows of each query result; personal-data columns are
                 masked.
+                {readPapers > 0 &&
+                  " Under the question box you can also let it search and cite your papers."}
               </span>
             </p>
           </div>
