@@ -38,6 +38,8 @@ from api.limits import ai_usage, over_limit_message
 from api.llm.project import project_llm
 from api.observability import init_error_tracking
 from api.papers.jobs import embed_paper, parse_paper
+from api.papers.sweep_jobs import TRIES as SWEEP_TRIES
+from api.papers.sweep_jobs import sweep_paper
 from api.profiler.joins import JoinColumn, JoinTable
 from api.review.jobs import TRIES as REVIEW_TRIES
 from api.review.jobs import extract_new_paper, extract_paper
@@ -474,6 +476,7 @@ class WorkerSettings:
         embed_paper,
         func(extract_paper, max_tries=REVIEW_TRIES),
         extract_new_paper,
+        func(sweep_paper, max_tries=SWEEP_TRIES),
     ]
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

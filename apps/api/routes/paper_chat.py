@@ -31,6 +31,7 @@ from api.llm.project import project_llm
 from api.papers import retrieval
 from api.papers.chat import Context, PaperRef, answer
 from api.routes.deps import OwnedProject, Session
+from api.routes.paper_sweeps import SweepOut, sweeps_by_message
 
 router = APIRouter(prefix="/projects/{project_id}/paper-chats", tags=["paper chat"])
 log = logging.getLogger(__name__)
@@ -75,6 +76,8 @@ class MessageOut(BaseModel):
     scope: dict[str, Any] | None = None  # user messages: {count, paper_ids}
     retrieval: dict[str, Any] | None = None
     usage: dict[str, Any] | None = None
+    mode: str | None = None  # user messages: "each" when asked of each paper in turn
+    sweep: SweepOut | None = None  # assistant messages of kind "sweep": one answer per paper
 
 
 class ChatDetail(BaseModel):
@@ -175,8 +178,12 @@ async def get_chat(chat_id: int, project: OwnedProject, session: Session) -> Cha
             select(Message).where(Message.chat_id == chat.id).order_by(Message.id)
         )
     ).all()
+    sweeps = await sweeps_by_message(
+        session, [m.id for m in messages if (m.trace_json or {}).get("kind") == "sweep"]
+    )
     return ChatDetail(
-        chat=ChatOut.model_validate(chat), messages=[_message_out(m) for m in messages]
+        chat=ChatOut.model_validate(chat),
+        messages=[_message_out(m, sweeps.get(m.id)) for m in messages],
     )
 
 
@@ -394,7 +401,7 @@ def _error_text(exc: Exception) -> str:
     return f"Something went wrong while answering: {type(exc).__name__}."
 
 
-def _message_out(m: Message) -> MessageOut:
+def _message_out(m: Message, sweep: SweepOut | None = None) -> MessageOut:
     trace = m.trace_json or {}
     return MessageOut(
         id=m.id,
@@ -408,6 +415,8 @@ def _message_out(m: Message) -> MessageOut:
         scope=trace.get("scope"),
         retrieval=trace.get("retrieval"),
         usage=trace.get("usage"),
+        mode=trace.get("mode") if m.role == "user" else None,
+        sweep=sweep,
     )
 
 
