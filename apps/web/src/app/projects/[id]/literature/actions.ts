@@ -41,7 +41,8 @@ async function call<T>(
   await requireUser();
   try {
     const data = await apiFetch<T>(url, init);
-    revalidatePath(revalidate);
+    // "layout" also refreshes the pages below, such as a paper's extraction form.
+    revalidatePath(revalidate, "layout");
     return { error: null, data };
   } catch (e) {
     if (e instanceof ApiError) return { error: message(e) };
@@ -211,15 +212,17 @@ export async function reorderColumns(
 
 // --- cells ---------------------------------------------------------------------------------
 
-export async function editCell(
+/** Set a paper's value for a column by hand (the cell is made if the AI never filled it). */
+export async function setCell(
   projectId: number,
   tableId: number,
-  cellId: number,
+  paperId: number,
+  key: string,
   value: CellValue,
 ): Promise<ActionState> {
   return call(
-    `/projects/${projectId}/review-tables/${tableId}/cells/${cellId}`,
-    { method: "PATCH", body: JSON.stringify({ value }) },
+    `/projects/${projectId}/review-tables/${tableId}/papers/${paperId}/cells/${encodeURIComponent(key)}`,
+    { method: "PUT", body: JSON.stringify({ value }) },
     `${base(projectId)}/${tableId}`,
   );
 }
@@ -259,6 +262,22 @@ export async function rerun(
     { method: "POST", body: JSON.stringify(scope) },
     `${base(projectId)}/${tableId}`,
   );
+}
+
+/** "Fill with AI": the AI fills only the cells with no value yet, in the given scope. */
+export async function fillWithAI(
+  projectId: number,
+  tableId: number,
+  scope: { paper_id?: number; column_key?: string },
+): Promise<ActionState> {
+  const res = await call<{ cells: number }>(
+    `/projects/${projectId}/review-tables/${tableId}/rerun`,
+    { method: "POST", body: JSON.stringify({ ...scope, only_empty: true }) },
+    `${base(projectId)}/${tableId}`,
+  );
+  if (!res.error && res.data?.cells === 0)
+    return { error: "Every field already has a value; nothing to fill." };
+  return { error: res.error };
 }
 
 export async function relatedPapers(
