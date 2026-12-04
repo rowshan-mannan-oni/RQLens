@@ -1,9 +1,9 @@
 # RQ Lens: finish and prove
 
 **Status:** draft for approval · written 2026-12-03 · deadline **2027-01-08**
-**Baseline:** tag `v1.0` (commit `eb86d79`). No new features. v2 (dataset discovery) is dropped.
+**Baseline:** tag `v1.0` (commit `eb86d79`). v2 (dataset discovery) is dropped. New features are allowed (the "no new features" rule was removed on 2026-12-04 at the owner's request), but any change to what a benchmark measures, such as the chat agent for benchmark A, must be merged before that benchmark's final run, so the version measured is the version that ships.
 
-The application needs proof, not features: real-model numbers on held-out labels, an honest README, and something a reviewer can watch in two minutes. This plan finishes Phase 5 of `plan.md` (benchmarks A, C and D) and the showable parts of Phase 6.
+The application needs proof: real-model numbers on held-out labels, an honest README, and something a reviewer can watch in two minutes. This plan finishes Phase 5 of `plan.md` (benchmarks A, C and D) and the showable parts of Phase 6.
 
 ## 1. Ground rules
 
@@ -106,7 +106,7 @@ No new work. Typos, broken links, a failing CI job, or a bug in what is already 
 
 ## 6. Changes to v1 code
 
-**Planned: none.** The cache, the provider flags, the confidence intervals and the new datasets live in `evals/`, `tests/` and `.github/workflows/`. If a benchmark needs a hook in v1 code that is not a bug fix, I will ask first.
+Feature work is listed here as it lands. So far: the **context-aware chat bubble** (2026-12-04; ask about a dataset, column, insight or research question from the page it is on; a question without an item reaches the agent exactly as before). The evaluation work itself (the cache, the provider flags, the confidence intervals and the new datasets) lives in `evals/`, `tests/` and `.github/workflows/`. If a benchmark needs a hook in v1 code that is not a bug fix, I will ask first.
 
 ## 7. Bug fixes found during evaluation
 
