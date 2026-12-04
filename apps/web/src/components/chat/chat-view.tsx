@@ -238,7 +238,7 @@ export function ChatView({
               <UserBubble text={pending.question} about={pending.about} muted />
             )}
             <div
-              className="text-muted flex flex-col gap-1.5 text-sm"
+              className="text-muted flex flex-col gap-1.5 text-sm wrap-anywhere"
               aria-live="polite"
             >
               {pending.steps.map((s, i) => (
@@ -332,7 +332,7 @@ function UserBubble({
 }) {
   return (
     <div
-      className={`ml-auto flex max-w-[85%] flex-col items-end gap-1 ${muted ? "opacity-70" : ""}`}
+      className={`ml-auto flex max-w-[85%] flex-col items-end gap-1 wrap-anywhere ${muted ? "opacity-70" : ""}`}
     >
       {about && (
         <p className="text-subtle max-w-full truncate text-xs">

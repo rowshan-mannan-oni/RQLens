@@ -2,6 +2,7 @@ import { ChartColumn } from "lucide-react";
 
 import { AnswerChart } from "@/components/chat/answer-chart";
 import { AskAboutButton } from "@/components/chat/ask-about";
+import { SqlBlock } from "@/components/sql-block";
 import { formatInt } from "@/lib/format";
 import type { Insight, RQQuery } from "@/lib/types";
 
@@ -205,7 +206,7 @@ export function Queries({ queries }: { queries: RQQuery[] }) {
               {q.duration_ms != null && <> · {q.duration_ms} ms</>}
               {q.row_count != null && <> · {formatInt(q.row_count)} rows</>}
             </p>
-            <pre className="code-block mt-1">{q.sql}</pre>
+            <SqlBlock sql={q.sql} className="mt-1" />
           </li>
         ))}
       </ol>

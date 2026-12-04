@@ -39,7 +39,9 @@ export default async function ChatPage(
   return (
     <div
       data-chat-page
-      className="grid gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)]"
+      // grid-cols-1 is minmax(0, 1fr): on phones the column keeps the screen's width
+      // instead of growing to fit its widest content.
+      className="grid grid-cols-1 gap-6 md:min-h-0 md:flex-1 md:grid-cols-[15rem_minmax(0,1fr)]"
     >
       <aside className="flex flex-col gap-3 text-sm md:sticky md:top-20 md:self-start">
         <form action={createChat.bind(null, project.id)}>

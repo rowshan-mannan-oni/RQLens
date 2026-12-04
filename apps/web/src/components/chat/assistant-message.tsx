@@ -1,5 +1,6 @@
 import { AnswerChart } from "@/components/chat/answer-chart";
 import { Markdown } from "@/components/chat/markdown";
+import { SqlBlock } from "@/components/sql-block";
 import { formatInt } from "@/lib/format";
 import type { AgentStep, ChatMessage, ChatQuery } from "@/lib/types";
 
@@ -13,7 +14,8 @@ const STOPPED: Record<string, string> = {
 export function AssistantMessage({ message }: { message: ChatMessage }) {
   const { kind, grounding, stopped } = message;
   return (
-    <div className="flex flex-col gap-3">
+    // Long words (table or file names, URLs) wrap instead of widening the page on phones.
+    <div className="flex min-w-0 flex-col gap-3 wrap-anywhere">
       {kind === "clarification" && <Badge tone="info">Needs your input</Badge>}
       {kind === "cannot_answer" && (
         <Badge tone="info">The data cannot answer this</Badge>
@@ -165,17 +167,16 @@ function StatResult({ result }: { result: Record<string, unknown> }) {
 function QueryBlock({ query }: { query: ChatQuery }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <pre className="code-block">
-        <span className="text-subtle">-- query {query.id}</span>
-        {"\n"}
-        {query.sql}
-      </pre>
+      <SqlBlock sql={query.sql} label={`query ${query.id}`} />
       {query.error ? (
         <p className="text-xs text-red-700 dark:text-red-400">{query.error}</p>
       ) : (
         <>
           {query.columns.length > 0 && (
-            <div className="border-line max-h-72 overflow-auto rounded-md border">
+            <div
+              // Results scroll sideways instead, so values stay whole.
+              className="border-line max-h-72 overflow-auto rounded-md border wrap-normal"
+            >
               <table className="w-full text-xs">
                 <thead className="bg-surface sticky top-0">
                   <tr>

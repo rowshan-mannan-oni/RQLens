@@ -3,6 +3,7 @@ import { ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 import { AskAboutButton } from "@/components/chat/ask-about";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MappingEditor } from "@/components/rq/mapping-editor";
+import { SqlBlock } from "@/components/sql-block";
 import {
   applyRewording,
   deleteQuestion,
@@ -455,7 +456,7 @@ function QueryLine({ query }: { query: RQQuery }) {
         Query #{query.id}
         {query.duration_ms != null && <> · {query.duration_ms} ms</>}
       </summary>
-      <pre className="code-block mt-1">{query.sql}</pre>
+      <SqlBlock sql={query.sql} className="mt-1" />
       {query.result_preview_json && (
         <table className="mt-1">
           <thead>
