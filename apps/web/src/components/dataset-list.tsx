@@ -11,7 +11,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
-import { deleteDataset } from "@/app/projects/[id]/actions";
+import { deleteDataset, deleteDatasets } from "@/app/projects/[id]/actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PAGE_SIZE, Pager, paginate } from "@/components/pager";
 import { formatBytes, formatInt } from "@/lib/format";
@@ -170,6 +170,39 @@ export function DatasetList({
               >
                 Clear selection
               </button>
+              <ConfirmDialog
+                triggerLabel={
+                  <>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                    Delete ({selected.length})
+                  </>
+                }
+                triggerClassName="btn btn-ghost btn-sm text-red-600 dark:text-red-400 sm:ml-auto"
+                title={`Delete ${selected.length} dataset${selected.length === 1 ? "" : "s"}?`}
+                confirmLabel={`Delete ${selected.length} dataset${selected.length === 1 ? "" : "s"}`}
+                action={deleteDatasets.bind(
+                  null,
+                  projectId,
+                  selectedDatasets.map((d) => ({
+                    id: d.id,
+                    name: d.original_filename,
+                  })),
+                )}
+              >
+                <ul className="border-line bg-surface-2 mb-3 max-h-48 list-disc overflow-auto rounded-lg border py-2 pr-3 pl-7">
+                  {selectedDatasets.map((d) => (
+                    <li key={d.id} className="wrap-anywhere">
+                      {d.original_filename}
+                    </li>
+                  ))}
+                </ul>
+                <p>
+                  This removes their tables, profiles, column descriptions and
+                  detected links, and any uploaded files. Combined datasets
+                  built from them are kept.
+                </p>
+                <p className="mt-2 font-medium">This cannot be undone.</p>
+              </ConfirmDialog>
             </div>
           </div>
         ))}
