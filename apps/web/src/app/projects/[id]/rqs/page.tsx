@@ -5,6 +5,7 @@ import { Compass, LoaderCircle, Plus, Sparkles } from "lucide-react";
 import Link from "next/link";
 
 import { AutoRefresh } from "@/components/auto-refresh";
+import { ExpandAll } from "@/components/rq/expand-all";
 import { EmptyState } from "@/components/empty-state";
 import { AddQuestionForm } from "@/components/rq/add-question-form";
 import { RQCard } from "@/components/rq/rq-card";
@@ -115,6 +116,11 @@ export default async function ResearchQuestionsPage(
 
         {data.questions.length > 0 && (
           <section className="flex flex-col gap-4">
+            {data.questions.length > 1 && (
+              <div className="-mb-2">
+                <ExpandAll />
+              </div>
+            )}
             {data.questions.map((q) => (
               <RQCard
                 key={q.id}
