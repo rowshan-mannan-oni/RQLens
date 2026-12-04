@@ -216,7 +216,9 @@ A second module in each project, on the new **Literature** tab: papers become a 
 - [x] Reader: PDF.js side panel at the cited page, the passage's line rectangles highlighted, previous/next citation, page navigation, and the passage text above the PDF with the quote marked (so a citation still reads if the PDF fails to render). Uses PDF.js's legacy build, because the modern one needs JavaScript features many current browsers lack.
 - [x] Editing: change any cell (lists one item per line, numbers, category options); edits are never overwritten; go back to the AI value; accept or reject; re-run a cell, a column, a paper or the table.
 - [x] Export: CSV (with a citations column), Excel (with a Citations sheet: paper, column, passage, page, quote, verified), Markdown with numbered citations, BibTeX.
-- [ ] Later: chat across papers with the same citations.
+- [x] **Paper chat, version 1** (Literature, "Ask your papers"): questions across all papers, the papers matching the literature search, or one paper. Passages are grouped into chunks (`passage_chunks`) searched by Postgres full text and, when the project's provider has an embedding model, pgvector embeddings, merged by reciprocal rank fusion. Answers are short statements citing sentences with quotes, checked like table cells (quote in the passage, numbers in the cited text), with one retry; unverified statements are marked. Citations open the PDF at the sentence. Chats are saved (`chats.kind = papers`). Unit tests with a scripted model; an integration test runs search, scope and a cited answer against a fake OpenAI-compatible server.
+- [ ] Paper chat, version 2: questions asked of every paper in turn (complete coverage), answers as a table, existing table values used, cost shown before running, "add as a column".
+- [ ] Paper chat, version 3: sharing chats, exporting an answer with its references.
 
 **Step 6: Connect to the rest of RQ Lens**
 

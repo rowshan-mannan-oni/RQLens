@@ -1,4 +1,11 @@
-import { ArrowRight, BadgeCheck, Quote, SquarePen, Table2 } from "lucide-react";
+import {
+  ArrowRight,
+  BadgeCheck,
+  BookOpen,
+  Quote,
+  SquarePen,
+  Table2,
+} from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
@@ -69,9 +76,21 @@ export default async function LiteraturePage(
       <AutoRefresh active={reading} ms={2500} />
       <div className="flex min-w-0 flex-col gap-8">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight">
-            Literature review
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-xl font-semibold tracking-tight">
+              Literature review
+            </h2>
+            {ready > 0 && (
+              <Link
+                href={`/projects/${projectId}/literature/chat`}
+                className="btn btn-secondary btn-sm"
+                title="Ask questions across your papers; answers cite the sentences they rest on"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden />
+                Ask your papers
+              </Link>
+            )}
+          </div>
           <p className="lead mt-1 max-w-3xl">
             Upload your papers and make a review table, one row per paper. Fill
             it in by hand with each paper open beside its form, or let the AI

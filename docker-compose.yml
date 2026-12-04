@@ -7,7 +7,7 @@ x-api-env: &api-env
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16  # Postgres 16 with the pgvector extension (passage search)
     environment:
       POSTGRES_USER: rqlens
       POSTGRES_PASSWORD: rqlens

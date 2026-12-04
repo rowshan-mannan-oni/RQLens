@@ -37,7 +37,7 @@ from api.insights.jobs import generate_insights
 from api.limits import ai_usage, over_limit_message
 from api.llm.project import project_llm
 from api.observability import init_error_tracking
-from api.papers.jobs import parse_paper
+from api.papers.jobs import embed_paper, parse_paper
 from api.profiler.joins import JoinColumn, JoinTable
 from api.review.jobs import TRIES as REVIEW_TRIES
 from api.review.jobs import extract_new_paper, extract_paper
@@ -471,6 +471,7 @@ class WorkerSettings:
         suggest_rqs,
         generate_insights,
         parse_paper,
+        embed_paper,
         func(extract_paper, max_tries=REVIEW_TRIES),
         extract_new_paper,
     ]

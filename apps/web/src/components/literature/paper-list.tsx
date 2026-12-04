@@ -2,6 +2,7 @@
 
 import {
   AlertTriangle,
+  BookOpen,
   CircleCheck,
   FileText,
   Folder,
@@ -51,6 +52,8 @@ import {
   type Search,
 } from "./paper-search";
 import { PaperSearchPanel, clearedSearch } from "./paper-search-panel";
+
+const MAX_ASK_LINK = 500;
 
 const STATUS: Record<Paper["status"], { label: string; className: string }> = {
   queued: { label: "Waiting", className: "badge-neutral" },
@@ -115,6 +118,11 @@ export function PaperList({
     size || Math.max(1, matching.length), // 0: all on one page
   );
   const grouped = byFolder(query) && folders.length > 1;
+  // Ready papers of the search, for "Ask these papers" (a long list would not fit a link).
+  const askable =
+    matching.length <= MAX_ASK_LINK
+      ? matching.filter((p) => p.status === "ready").map((p) => p.id)
+      : [];
   const active = isActive(query);
 
   const folderCount = new Map<string, number>();
@@ -154,6 +162,19 @@ export function PaperList({
               : `${formatInt(papers.length)} papers`}
           </span>
           <div className="flex items-center gap-2">
+            {active && askable.length > 0 && (
+              <Link
+                href={`/projects/${projectId}/literature/chat?papers=${askable.join(",")}`}
+                className="btn btn-secondary btn-sm"
+                title="Ask a question of just these papers"
+              >
+                <BookOpen className="h-3.5 w-3.5" aria-hidden />
+                Ask{" "}
+                {askable.length === 1
+                  ? "this paper"
+                  : `these ${formatInt(askable.length)} papers`}
+              </Link>
+            )}
             {active && (
               <button
                 type="button"

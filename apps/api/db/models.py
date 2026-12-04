@@ -322,6 +322,24 @@ class Passage(Base):
     rects_json: Mapped[Json]  # [[x0, y0, x1, y1], ...], one per line, top-left origin
 
 
+class PassageChunk(Base):
+    """A run of consecutive passages of one section, the unit paper chat searches. Also has
+    `tsv` (full-text vector, generated) and `embedding` (pgvector), which are not mapped here:
+    see api/papers/retrieval.py."""
+
+    __tablename__ = "passage_chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    paper_id: Mapped[int] = fk("papers.id")
+    first_ordinal: Mapped[int]
+    last_ordinal: Mapped[int]
+    page: Mapped[int]  # page of the first passage
+    section: Mapped[str | None] = mapped_column(Text)
+    section_kind: Mapped[str] = mapped_column(String(32))
+    text: Mapped[str] = mapped_column(Text)
+    embedding_model: Mapped[str | None] = mapped_column(String(200))  # set with `embedding`
+
+
 class ReferenceEntry(TimestampMixin, Base):
     """An entry of an imported BibTeX or RIS file. Matched to a paper by DOI or title, now or
     when its PDF is uploaded later."""
@@ -402,6 +420,9 @@ class Chat(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[int] = fk("projects.id")
     title: Mapped[str] = mapped_column(String(300))
+    kind: Mapped[str] = mapped_column(
+        String(16), default="data", server_default="data"
+    )  # data|papers
 
 
 class Message(TimestampMixin, Base):

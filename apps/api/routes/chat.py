@@ -98,7 +98,9 @@ class ChatDetail(BaseModel):
 @router.get("")
 async def list_chats(project: OwnedProject, session: Session) -> list[ChatOut]:
     rows = await session.scalars(
-        select(Chat).where(Chat.project_id == project.id).order_by(Chat.id.desc())
+        select(Chat)
+        .where(Chat.project_id == project.id, Chat.kind == "data")
+        .order_by(Chat.id.desc())
     )
     return [ChatOut.model_validate(c) for c in rows]
 
@@ -114,7 +116,7 @@ async def create_chat(body: ChatIn, project: OwnedProject, session: Session) -> 
 
 async def _owned_chat(chat_id: int, project_id: int, session: AsyncSession) -> Chat:
     chat = await session.get(Chat, chat_id)
-    if chat is None or chat.project_id != project_id:
+    if chat is None or chat.project_id != project_id or chat.kind != "data":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Chat not found")
     return chat
 

@@ -347,9 +347,9 @@ function UserBubble({
 }
 
 /** Parse a server-sent event stream of `data: {json}` lines. */
-async function* readEvents(
+export async function* readEvents<T = ChatEvent>(
   body: ReadableStream<Uint8Array>,
-): AsyncGenerator<ChatEvent> {
+): AsyncGenerator<T> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -366,7 +366,7 @@ async function* readEvents(
         .filter((l) => l.startsWith("data: "))
         .map((l) => l.slice(6))
         .join("\n");
-      if (data) yield JSON.parse(data) as ChatEvent;
+      if (data) yield JSON.parse(data) as T;
     }
   }
 }

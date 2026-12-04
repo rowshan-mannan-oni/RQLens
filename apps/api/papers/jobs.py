@@ -11,9 +11,11 @@ from sqlalchemy import delete, select
 from api.config import get_settings
 from api.db.models import Paper, Passage, ReferenceEntry
 from api.db.session import get_sessionmaker
+from api.llm.project import project_llm
 from api.papers import ocr
 from api.papers.parser import ParsedPaper, parse_pdf
 from api.papers.references import apply_to_paper, match
+from api.papers.retrieval import embed_chunks, rebuild_chunks
 from api.storage import paper_path
 
 log = logging.getLogger(__name__)
@@ -53,12 +55,35 @@ async def parse_paper(ctx: dict[str, Any], paper_id: int) -> str:
         session.add_all(_passages(paper_id, parsed))
         _store(paper, parsed)
         await _match_reference(session, paper)
+        await rebuild_chunks(session, paper_id)  # what paper chat searches
         await session.commit()
         status = paper.status
+
+    if status == "ready":
+        await ctx["redis"].enqueue_job("embed_paper", paper_id)
 
     # Literature tables are filled by hand; the AI fills a new paper's row only when asked
     # ("Fill with AI" on the table or the paper).
     return status
+
+
+async def embed_paper(ctx: dict[str, Any], paper_id: int) -> str:
+    """Embed a paper's chunks for paper chat, if the project's AI provider has an embedding
+    model. Without one, paper chat searches by words only; a later question embeds what is
+    missing."""
+    async with get_sessionmaker()() as session:
+        paper = await session.get(Paper, paper_id)
+        if paper is None or paper.status != "ready":
+            return "missing"
+        client, _ = await project_llm(session, paper.project_id)
+        if client is None or not client.embedding_model:
+            return "no embedding model"
+        try:
+            n = await embed_chunks(session, client, paper.project_id, [paper_id])
+        except Exception as exc:  # e.g. the provider has no embeddings endpoint
+            log.warning("embed_paper %s failed: %s", paper_id, exc)
+            return "failed"
+    return f"embedded {n}"
 
 
 def _passages(paper_id: int, parsed: ParsedPaper) -> list[Passage]:

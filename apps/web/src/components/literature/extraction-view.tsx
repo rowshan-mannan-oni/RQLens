@@ -3,6 +3,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -152,6 +153,14 @@ export function ExtractionView({
             </p>
           )}
         </div>
+        <Link
+          href={`/projects/${projectId}/literature/chat?papers=${paper.id}`}
+          className="btn btn-ghost btn-sm"
+          title="Ask a question of this paper; answers cite its sentences"
+        >
+          <BookOpen className="h-4 w-4" aria-hidden />
+          <span className="hidden sm:inline">Ask this paper</span>
+        </Link>
         <nav aria-label="Papers" className="flex items-center gap-1">
           <PaperLink
             href={prev && `${base}/papers/${prev.id}`}
