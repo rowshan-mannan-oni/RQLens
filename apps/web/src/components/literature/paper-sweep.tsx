@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { ChatExport } from "@/components/ask/chat-export";
 import { formatInt } from "@/lib/format";
 import type {
   Citation,
@@ -288,6 +289,7 @@ function matches(a: SweepAnswer, f: Filter): boolean {
 export function SweepAnswers({
   projectId,
   chatId,
+  messageId,
   initial,
   papers,
   tables,
@@ -296,6 +298,7 @@ export function SweepAnswers({
 }: {
   projectId: number;
   chatId: number;
+  messageId: number; // the chat message showing this sweep, for exporting it
   initial: PaperSweep;
   papers: Map<number, Paper>;
   tables: { id: number; name: string }[];
@@ -365,6 +368,13 @@ export function SweepAnswers({
           )}
         </div>
         <div className="flex items-center gap-2">
+          {sweep.finished && (
+            <ChatExport
+              projectId={projectId}
+              chatId={chatId}
+              messageId={messageId}
+            />
+          )}
           {!sweep.finished && canEdit && (
             <button
               type="button"

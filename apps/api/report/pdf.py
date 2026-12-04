@@ -8,7 +8,7 @@ CSS = """
 @page {
   size: A4;
   margin: 18mm 16mm 20mm;
-  @bottom-left { content: "RQ Lens dataset report"; color: #858b98; font-size: 8pt;
+  @bottom-left { content: "__FOOTER__"; color: #858b98; font-size: 8pt;
                  font-family: "DejaVu Sans", "Helvetica", sans-serif; }
   @bottom-right { content: counter(page) " / " counter(pages); color: #858b98; font-size: 8pt;
                   font-family: "DejaVu Sans", "Helvetica", sans-serif; }
@@ -34,17 +34,18 @@ strong { color: #111318; }
 """
 
 
-def to_html(markdown_text: str, title: str) -> str:
+def to_html(markdown_text: str, title: str, footer: str = "RQ Lens dataset report") -> str:
     body = markdown.markdown(markdown_text, extensions=["tables", "sane_lists"])
+    css = CSS.replace("__FOOTER__", footer.replace("\\", "").replace('"', "'"))
     return (
         f"<!doctype html><html><head><meta charset='utf-8'><title>{html.escape(title)}</title>"
-        f"<style>{CSS}</style></head><body>{body}</body></html>"
+        f"<style>{css}</style></head><body>{body}</body></html>"
     )
 
 
-def to_pdf(markdown_text: str, title: str) -> bytes:
+def to_pdf(markdown_text: str, title: str, footer: str = "RQ Lens dataset report") -> bytes:
     # Imported here: WeasyPrint loads system libraries (Pango) that only the report needs.
     from weasyprint import HTML
 
-    pdf: bytes = HTML(string=to_html(markdown_text, title)).write_pdf()
+    pdf: bytes = HTML(string=to_html(markdown_text, title, footer)).write_pdf()
     return pdf

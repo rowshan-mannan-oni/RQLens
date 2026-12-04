@@ -12,6 +12,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { ChatExport } from "@/components/ask/chat-export";
 import { readEvents } from "@/components/chat/chat-view";
 import { PaperPicker } from "@/components/literature/paper-picker";
 import { PdfReader } from "@/components/literature/pdf-reader";
@@ -291,6 +292,7 @@ export function PaperChat({
               key={m.id}
               projectId={projectId}
               chatId={chatId}
+              messageId={m.id}
               initial={m.sweep}
               papers={byId}
               tables={tables}
@@ -304,6 +306,7 @@ export function PaperChat({
               key={m.id}
               message={m}
               papers={byId}
+              exportFrom={{ projectId, chatId }}
               onCite={(paperId, passageId) => {
                 const index = paperCitations(m, paperId).findIndex(
                   (c) => c.passage_id === passageId,
@@ -519,13 +522,17 @@ function UserBubble({ message }: { message: PaperChatMessage }) {
   const scope = message.scope;
   return (
     <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1 wrap-anywhere">
-      {scope && (
+      {(scope || message.asked_by) && (
         <p className="text-subtle text-xs">
-          {message.mode === "each"
-            ? `Asked each of ${scope.count} ${scope.paper_ids ? "chosen " : ""}paper${scope.count === 1 ? "" : "s"}`
-            : scope.paper_ids
-              ? `Asked ${scope.count} chosen paper${scope.count === 1 ? "" : "s"}`
-              : `Asked all ${scope.count} paper${scope.count === 1 ? "" : "s"}`}
+          {message.asked_by && `Asked by ${message.asked_by}`}
+          {message.asked_by && scope && " · "}
+          {scope &&
+            (message.mode === "each"
+              ? `asked each of ${scope.count} ${scope.paper_ids ? "chosen " : ""}paper${scope.count === 1 ? "" : "s"}`
+              : scope.paper_ids
+                ? `asked ${scope.count} chosen paper${scope.count === 1 ? "" : "s"}`
+                : `asked all ${scope.count} paper${scope.count === 1 ? "" : "s"}`
+            ).replace(/^a/, message.asked_by ? "a" : "A")}
         </p>
       )}
       <p className="bg-brand rounded-2xl rounded-br-md px-4 py-2.5 text-sm whitespace-pre-wrap text-white shadow-sm dark:text-[#0b0c0f]">
@@ -539,10 +546,12 @@ function Answer({
   message: m,
   papers,
   onCite,
+  exportFrom,
 }: {
   message: PaperChatMessage;
   papers: Map<number, Paper>;
   onCite: (paperId: number, passageId: number) => void;
+  exportFrom?: { projectId: number; chatId: number }; // offer "Export" for this answer
 }) {
   if (m.kind === "error" || m.kind === "pending")
     return (
@@ -608,7 +617,17 @@ function Answer({
           })}
         </ol>
       )}
-      <Meta message={m} unverified={unverified} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Meta message={m} unverified={unverified} />
+        {exportFrom && m.statements.length > 0 && (
+          <ChatExport
+            projectId={exportFrom.projectId}
+            chatId={exportFrom.chatId}
+            messageId={m.id}
+            small
+          />
+        )}
+      </div>
     </div>
   );
 }

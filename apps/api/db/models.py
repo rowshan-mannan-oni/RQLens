@@ -423,6 +423,10 @@ class Chat(TimestampMixin, Base):
     kind: Mapped[str] = mapped_column(
         String(16), default="data", server_default="data"
     )  # data|papers
+    # Who started the chat; None for chats from before chats had owners (all shared).
+    created_by: Mapped[int | None] = fk("users.id", nullable=True, on_delete="SET NULL")
+    # Private chats are seen only by the person who started them; shared ones by the project.
+    shared: Mapped[bool] = mapped_column(default=False, server_default="false")
 
 
 class Message(TimestampMixin, Base):
@@ -431,6 +435,8 @@ class Message(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     chat_id: Mapped[int] = fk("chats.id")
     role: Mapped[str] = mapped_column(String(16))
+    # Who asked (user messages); shown in shared chats.
+    user_id: Mapped[int | None] = fk("users.id", nullable=True, on_delete="SET NULL")
     content: Mapped[str] = mapped_column(Text)
     chart_json: Mapped[Json | None]
     # Assistant messages: kind, tool steps, query ids, grounding result, usage and limits hit.
