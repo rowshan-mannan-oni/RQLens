@@ -53,6 +53,33 @@ export async function deleteDataset(
   return { error: null };
 }
 
+/** Delete several datasets, one after another; reports the ones that could not be deleted. */
+export async function deleteDatasets(
+  projectId: number,
+  datasets: { id: number; name: string }[],
+  _state: ActionState,
+  _formData: FormData,
+): Promise<ActionState> {
+  await requireUser();
+  const failed: string[] = [];
+  for (const d of datasets) {
+    try {
+      await apiFetch(`/projects/${projectId}/datasets/${d.id}`, {
+        method: "DELETE",
+      });
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      failed.push(`${d.name}: ${message(e)}`);
+    }
+  }
+  revalidatePath(`/projects/${projectId}`);
+  if (failed.length === 0) return { error: null };
+  const deleted = datasets.length - failed.length;
+  return {
+    error: `Deleted ${deleted} of ${datasets.length}. Not deleted: ${failed.join("; ")}`,
+  };
+}
+
 export async function deleteProject(
   projectId: number,
   _state: ActionState,
