@@ -5,7 +5,6 @@ import {
   Download,
   FileText,
   Lightbulb,
-  Link2,
   MessagesSquare,
   Rows3,
   ShieldCheck,
@@ -15,9 +14,10 @@ import Link from "next/link";
 
 import { AutoRefresh } from "@/components/auto-refresh";
 import { DatasetList } from "@/components/dataset-list";
+import { JoinList } from "@/components/join-list";
 import { UploadForm } from "@/components/upload-form";
 import { apiFetch } from "@/lib/api";
-import { formatInt, formatPct } from "@/lib/format";
+import { formatInt } from "@/lib/format";
 import { setShareSamples } from "./actions";
 import type {
   Dataset,
@@ -27,6 +27,7 @@ import type {
   ProjectComment,
   ResearchQuestions,
 } from "@/lib/types";
+import { CommentAuthor } from "@/components/sharing/comment-author";
 import { CommentThread } from "@/components/sharing/comment-thread";
 
 export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
@@ -42,23 +43,13 @@ export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
       apiFetch<ProjectComment[]>(`/projects/${id}/comments`),
     ],
   );
-  const projectComments = comments.filter((c) => c.target_type === "project");
+  const projectComments = comments.filter(
+    (c) => c.target_type === "project" && !c.resolved,
+  );
+  const latest = projectComments.slice(-3).reverse(); // newest first
   const elsewhere = comments.filter(
     (c) => c.target_type !== "project" && !c.resolved,
-  );
-  const elsewhereHref = (c: ProjectComment) =>
-    c.target_type === "rq"
-      ? `/projects/${id}/rqs#rq-${c.target_id}`
-      : c.target_type === "insight"
-        ? `/projects/${id}/insights`
-        : `/projects/${id}/literature`;
-  const elsewhereLabel = {
-    rq: "Research question",
-    cell: "Literature table",
-    insight: "Insight",
-    paper: "Paper",
-    project: "Project",
-  };
+  ).length;
   const working = datasets.some(
     (d) => d.status !== "ready" && d.status !== "failed",
   );
@@ -140,42 +131,7 @@ export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
                   side&apos;s distinct values found on the other side.
                 </p>
               </div>
-              <ul className="card divide-line divide-y">
-                {joins.map((j) => (
-                  <li key={j.id} className="flex gap-3 p-4">
-                    <span className="bg-surface-3 text-muted mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-md">
-                      <Link2 className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <div className="min-w-0 text-sm">
-                      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                        <code className="text-muted">{j.left.table_name}.</code>
-                        <span className="font-medium">
-                          {j.left.column_label}
-                        </span>
-                        <span className="text-subtle">↔</span>
-                        <code className="text-muted">
-                          {j.right.table_name}.
-                        </code>
-                        <span className="font-medium">
-                          {j.right.column_label}
-                        </span>
-                        <span className="badge badge-neutral ml-1">
-                          {j.cardinality}
-                        </span>
-                        {j.name_match && (
-                          <span className="badge badge-brand">names match</span>
-                        )}
-                      </p>
-                      <p className="text-subtle mt-1 text-xs">
-                        {formatInt(j.shared_values)} shared values ·{" "}
-                        {formatPct(j.left.coverage, 0)} of {j.left.column_label}{" "}
-                        found · {formatPct(j.right.coverage, 0)} of{" "}
-                        {j.right.column_label} found
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              <JoinList joins={joins} />
             </section>
           )}
         </div>
@@ -185,30 +141,54 @@ export default async function ProjectPage(props: PageProps<"/projects/[id]">) {
             aria-label="Discussion"
             className="card flex flex-col gap-3 p-4"
           >
-            <p className="eyebrow">Discussion</p>
-            {elsewhere.length > 0 && (
-              <ul className="flex flex-col gap-1.5 text-xs">
-                {elsewhere.slice(-5).map((c) => (
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="eyebrow">Discussion</p>
+              <Link
+                href={`/projects/${project.id}/discussion`}
+                className="link text-xs"
+              >
+                {projectComments.length > latest.length
+                  ? `See all ${projectComments.length}`
+                  : "Open"}
+              </Link>
+            </div>
+            {latest.length > 0 ? (
+              <ul className="flex flex-col gap-2.5 text-sm">
+                {latest.map((c) => (
                   <li key={c.id}>
-                    <a
-                      href={elsewhereHref(c)}
-                      className="hover:text-fg text-muted"
-                    >
-                      <span className="text-fg font-medium">{c.author}</span> on{" "}
-                      {elsewhereLabel[c.target_type].toLowerCase()}:{" "}
-                      {c.body.length > 80
-                        ? `${c.body.slice(0, 80)}\u2026`
-                        : c.body}
-                    </a>
+                    <p className="flex items-baseline gap-2">
+                      <CommentAuthor comment={c} />
+                      <span className="text-subtle text-xs">
+                        {new Date(c.created_at).toLocaleDateString(undefined, {
+                          day: "numeric",
+                          month: "short",
+                        })}
+                      </span>
+                    </p>
+                    <p className="text-muted line-clamp-2 wrap-anywhere">
+                      {c.body}
+                    </p>
                   </li>
                 ))}
               </ul>
+            ) : (
+              <p className="text-subtle text-xs">No messages yet.</p>
             )}
+            {elsewhere > 0 && (
+              <Link
+                href={`/projects/${project.id}/discussion`}
+                className="text-muted hover:text-fg text-xs"
+              >
+                {elsewhere} open comment{elsewhere === 1 ? "" : "s"} on
+                questions, insights or literature
+              </Link>
+            )}
+            {/* Only the box to write in: the messages are listed above. */}
             <CommentThread
               projectId={project.id}
               targetType="project"
               targetId={null}
-              comments={projectComments}
+              comments={[]}
               canModerate={project.role !== "viewer"}
               placeholder="Write to everyone on the project"
               compact
