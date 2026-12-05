@@ -254,12 +254,15 @@ export default async function DatasetProfilePage(
               projectId={Number(id)}
               datasetId={Number(datasetId)}
             />
-            <ColumnsTable
-              columns={columns}
-              warnings={warnings}
-              projectId={Number(id)}
-              datasetId={Number(datasetId)}
-            />
+            {/* Many columns: the table gets the full width beside the section strip. */}
+            <div className="wide">
+              <ColumnsTable
+                columns={columns}
+                warnings={warnings}
+                projectId={Number(id)}
+                datasetId={Number(datasetId)}
+              />
+            </div>
           </section>
         </>
       )}

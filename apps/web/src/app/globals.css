@@ -124,11 +124,54 @@ code {
     overflow: hidden;
   }
   body:has([data-chat-page])
-    :is([data-shell], [data-shell-main], [data-project-main]) {
+    :is(
+      [data-shell],
+      [data-shell-main],
+      [data-project-column],
+      [data-project-main]
+    ) {
     display: flex;
     flex: 1 1 0%;
     flex-direction: column;
     min-height: 0;
+  }
+  /* The row of section strip and page: it fills the height, and stays a row. */
+  body:has([data-chat-page]) [data-project-body] {
+    flex: 1 1 0%;
+    min-height: 0;
+  }
+}
+
+/* Wider than the page column, for tables with many columns: as wide as the space beside the
+   project's section strip (--rail), centred on the column. Margins rather than a transform,
+   which would break fixed panels inside. */
+.wide {
+  --wide: min(100vw - var(--rail, 0px) - 3rem, 110rem);
+  width: var(--wide);
+  margin-left: calc((100% - var(--wide)) / 2);
+}
+
+/* The project menu slides in over a dimmed page. */
+@keyframes drawer-in {
+  from {
+    translate: -100% 0;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+.drawer-in {
+  animation: drawer-in 180ms ease-out;
+}
+.fade-in {
+  animation: fade-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-in,
+  .fade-in {
+    animation: none;
   }
 }
 

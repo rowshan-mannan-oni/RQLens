@@ -41,12 +41,7 @@ export default async function ReviewTablePage(
       <AutoRefresh active={working} ms={2500} />
       {/* Wider than the page column, since review tables have many columns. Centred with
           margins rather than a transform, which would break the reader's fixed panel. */}
-      <div
-        style={{
-          width: "min(100vw - 3rem, 110rem)",
-          marginLeft: "calc((100% - min(100vw - 3rem, 110rem)) / 2)",
-        }}
-      >
+      <div className="wide">
         <ReviewTableView
           projectId={Number(id)}
           table={table}

@@ -36,12 +36,7 @@ export default async function ExtractionPage(
     <>
       <AutoRefresh active={filling} ms={2500} />
       {/* Wider than the page column, like the table itself, so the PDF has room. */}
-      <div
-        style={{
-          width: "min(100vw - 3rem, 110rem)",
-          marginLeft: "calc((100% - min(100vw - 3rem, 110rem)) / 2)",
-        }}
-      >
+      <div className="wide">
         <ExtractionView
           projectId={Number(id)}
           table={table}
