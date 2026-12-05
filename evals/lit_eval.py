@@ -19,7 +19,7 @@ Metrics:
 - citation precision: cited passages that contain a labelled supporting sentence.
 - citation recall: share of a cell's evidence groups covered by its citations.
 - not-found accuracy: cells the paper lacks that are answered "not found".
-- unverified rate, and cost and time per paper.
+- unverified rate, and tokens and time per paper.
 
 Experiments (plan section 6, benchmark D): `--retrieval` sends retrieved passages per column
 instead of the whole paper (7), `--no-check` turns off the citation check and retry (8),
@@ -31,7 +31,6 @@ import json
 import re
 import time
 from collections.abc import Sequence
-from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -195,7 +194,7 @@ def summarise(results: list[dict[str, Any]], meta: dict[str, Any]) -> str:
         f"| Unverified rate | {pct(unverified, len(answered))} |",
         f"| Papers | {len(results)} |",
         f"| Time per paper | {per_paper('seconds'):.1f} s |",
-        f"| Cost per paper | ${per_paper('cost_usd'):.4f} |",
+        f"| Tokens per paper | {per_paper('input_tokens') + per_paper('output_tokens'):,.0f} |",
         f"| LLM calls per paper | {per_paper('llm_calls'):.1f} |",
         "",
         "## Planted cases",
@@ -267,7 +266,6 @@ class LitOracle:
             model="oracle",
             input_tokens=0,
             output_tokens=0,
-            cost_usd=Decimal(0),
             latency_ms=0,
         )
 
@@ -306,7 +304,6 @@ async def run_paper(
         "llm_calls": out.llm_calls,
         "input_tokens": out.input_tokens,
         "output_tokens": out.output_tokens,
-        "cost_usd": out.cost_usd,
         "passages_sent": out.passages_sent,
         "passages": len(paper.passages),
         "retried": out.retried,

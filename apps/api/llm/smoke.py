@@ -27,7 +27,7 @@ async def main() -> None:
         prompt_version="smoke-v1",
     )
     print(f"model={result.model} tokens={result.input_tokens}+{result.output_tokens}")
-    print(f"cost=${result.cost_usd} latency={result.latency_ms}ms")
+    print(f"latency={result.latency_ms}ms")
     print(result.parsed)
 
 

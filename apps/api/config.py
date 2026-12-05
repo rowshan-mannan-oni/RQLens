@@ -24,9 +24,7 @@ class Settings(BaseSettings):
     # pages per paper, since OCR takes a few seconds per page.
     ocr_enabled: bool = True
     max_ocr_pages: int = 60
-    # AI use per calendar month (UTC), summed over the user's projects. Free-tier models cost
-    # nothing, so the call count is the limit that applies to them.
-    monthly_llm_budget_usd: float = 5.0
+    # AI calls per calendar month (UTC), summed over the user's projects. 0 means no limit.
     monthly_llm_calls: int = 2000
     duckdb_memory_limit: str = "2GB"
 
@@ -43,8 +41,6 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.7-flash"
     llm_timeout_s: float = 60.0
     llm_max_retries: int = 3
-    # USD per 1M tokens as {"model": [input, output]}. Models not listed cost 0 (free tier).
-    llm_prices: dict[str, tuple[float, float]] = {}
     # Error tracking (optional): a Sentry DSN, and the share of requests to trace (0 to 1).
     environment: str = "development"
     sentry_dsn: str = ""

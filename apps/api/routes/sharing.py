@@ -3,7 +3,7 @@
 The owner adds people by email as viewers (read and comment) or editors (also change data,
 questions and tables). There is no email service: the owner sends the project link, and the
 person signs in with the invited address. AI used by editors counts against the owner's
-monthly budget, because it is the owner's project.
+monthly limit, because it is the owner's project.
 """
 
 import datetime as dt

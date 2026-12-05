@@ -14,7 +14,6 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import CurrentUser
-from api.config import get_settings
 from api.db.models import Chat, Message, PaperSweep, PaperSweepAnswer, ReviewCell, ReviewTable, User
 from api.limits import enforce_ai_budget
 from api.llm.project import project_llm
@@ -143,7 +142,6 @@ async def _estimate(
         ask,
         len(cells),
         model=client.model if client else None,
-        prices=get_settings().llm_prices,
         column=column,
     )
     suggestions = await reusable(session, project_id, body.question, ids)
@@ -160,7 +158,7 @@ async def _estimate(
 async def estimate_sweep(
     chat_id: int, body: SweepIn, project: OwnedProject, user: CurrentUser, session: Session
 ) -> EstimateOut:
-    """What a sweep would do, before it runs: papers, reused answers, tokens and cost."""
+    """What a sweep would do, before it runs: papers, reused answers and tokens."""
     await _chat(session, project.id, chat_id, user)
     out, *_ = await _estimate(session, project.id, body)
     return out
@@ -350,13 +348,11 @@ async def sweep_out(session: AsyncSession, sweep: PaperSweep) -> SweepOut:
     ).all()
     counts: dict[str, int] = {}
     calls = tokens = 0
-    cost = 0.0
     for a in answers:
         counts[a.status] = counts.get(a.status, 0) + 1
         u = a.usage_json or {}
         calls += int(u.get("llm_calls") or 0)
         tokens += int(u.get("input_tokens") or 0) + int(u.get("output_tokens") or 0)
-        cost += float(u.get("cost_usd") or 0)
     return SweepOut(
         id=sweep.id,
         message_id=sweep.message_id,
@@ -366,7 +362,7 @@ async def sweep_out(session: AsyncSession, sweep: PaperSweep) -> SweepOut:
         estimate=sweep.estimate_json,
         counts=counts,
         finished=all(a.status in FINISHED for a in answers),
-        usage={"llm_calls": calls, "tokens": tokens, "cost_usd": f"{cost:.6f}"},
+        usage={"llm_calls": calls, "tokens": tokens},
         answers=[
             AnswerOut(
                 paper_id=a.paper_id,

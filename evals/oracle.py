@@ -6,7 +6,6 @@ grounding and scoring. An oracle run should pass every case; anything less is a 
 
 import json
 from collections.abc import Sequence
-from decimal import Decimal
 from typing import Any
 
 from api.llm.client import LLMResult, Message, ToolCall
@@ -46,7 +45,6 @@ def _call(name: str, args: dict[str, Any]) -> LLMResult[Any]:
         model="oracle",
         input_tokens=0,
         output_tokens=0,
-        cost_usd=Decimal(0),
         latency_ms=0,
         tool_calls=(ToolCall(id=f"call_{name}", name=name, arguments=json.dumps(args)),),
     )

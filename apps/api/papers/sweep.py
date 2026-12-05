@@ -13,7 +13,6 @@ that takes. Values already in a review table column can be reused instead of ask
 import dataclasses
 from collections.abc import Sequence
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Any, Literal
 
 from sqlalchemy import func, select
@@ -25,7 +24,6 @@ from api.db.models import (
     ReviewCell,
     ReviewTable,
 )
-from api.llm.pricing import cost_usd
 from api.review.extract import LONG_PAPER_CHARS, PROMPT
 from api.review.templates import TemplateColumn
 from api.semantic.column_retrieval import words
@@ -72,14 +70,10 @@ class Estimate:
     input_tokens: int
     output_tokens: int
     model: str | None
-    cost_usd: Decimal | None  # None when the model's price is not configured
-    max_cost_usd: Decimal | None  # with every likely retry
+    max_tokens: int  # input and output, with every likely retry
 
     def to_json(self) -> dict[str, Any]:
-        out = dataclasses.asdict(self)
-        for k in ("cost_usd", "max_cost_usd"):
-            out[k] = None if out[k] is None else str(out[k])
-        return out
+        return dataclasses.asdict(self)
 
 
 def estimate(
@@ -88,7 +82,6 @@ def estimate(
     reused: int,
     *,
     model: str | None,
-    prices: dict[str, tuple[float, float]],
     column: TemplateColumn,
 ) -> Estimate:
     """Tokens the papers in `ask` take: each paper's passages (capped like extraction caps long
@@ -97,13 +90,9 @@ def estimate(
     chars = sum(min(chars_by_paper.get(pid, 0), LONG_PAPER_CHARS) + overhead for pid in ask)
     input_tokens = chars // CHARS_PER_TOKEN
     output_tokens = OUTPUT_TOKENS * len(ask)
-    cost = max_cost = None
-    if model and model in prices:
-        cost = cost_usd(prices, model, input_tokens, output_tokens)
-        # A retry sends the conversation again plus the fix.
-        retry_in = int(input_tokens * RETRY_SHARE * 1.1)
-        retry_out = int(output_tokens * RETRY_SHARE)
-        max_cost = cost + cost_usd(prices, model, retry_in, retry_out)
+    # A retry sends the conversation again plus the fix.
+    retry_in = int(input_tokens * RETRY_SHARE * 1.1)
+    retry_out = int(output_tokens * RETRY_SHARE)
     return Estimate(
         papers=len(ask) + reused,
         reused=reused,
@@ -111,8 +100,7 @@ def estimate(
         input_tokens=input_tokens,
         output_tokens=output_tokens,
         model=model,
-        cost_usd=cost,
-        max_cost_usd=max_cost,
+        max_tokens=input_tokens + output_tokens + retry_in + retry_out,
     )
 
 

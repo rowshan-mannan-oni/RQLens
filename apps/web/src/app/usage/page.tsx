@@ -1,12 +1,20 @@
-import { Activity, Coins, Database, Gauge, Timer } from "lucide-react";
+import {
+  Activity,
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Database,
+  Gauge,
+  KeyRound,
+} from "lucide-react";
 import Link from "next/link";
 
 import { apiFetch } from "@/lib/api";
 import { formatInt } from "@/lib/format";
-import type { Usage } from "@/lib/types";
+import type { KeyIdentity, ModelUsage, StepUsage, Usage } from "@/lib/types";
 
 const STEP_LABEL: Record<string, string> = {
   chat_agent: "Chat",
+  chat_papers: "Chat: paper search",
   describe_columns: "Column descriptions",
   column_retrieval: "Column search (embeddings)",
   rq_parse: "RQ parsing",
@@ -15,15 +23,50 @@ const STEP_LABEL: Record<string, string> = {
   rq_suggest: "RQ suggestions",
   insights_plan: "Insight planning",
   insights_write: "Insight wording",
+  review_extract: "Literature table",
+  review_retrieval: "Literature table: search",
+  paper_chat: "Paper chat",
+  paper_chat_query: "Paper chat: search",
+  paper_embed: "Paper embeddings",
+  sweep_retrieval: "Ask each paper: search",
 };
 
-function usd(v: string | number): string {
-  const n = Number(v);
-  return n === 0 ? "$0" : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`;
-}
+const PROVIDER_LABEL: Record<string, string> = {
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  gemini: "Google Gemini",
+  huggingface: "Hugging Face",
+  ollama: "Ollama (local)",
+  custom: "Other provider",
+};
 
 function ms(v: number): string {
   return v >= 1000 ? `${(v / 1000).toFixed(1)} s` : `${Math.round(v)} ms`;
+}
+
+/** Compact token counts: 950, 12.4k, 3.1M. */
+function tokens(n: number): string {
+  if (n < 1000) return formatInt(n);
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+function providerName(k: KeyIdentity): string {
+  return k.provider
+    ? (PROVIDER_LABEL[k.provider] ?? k.provider)
+    : "Provider not recorded";
+}
+
+/** Which key paid: the project's own (by its last four characters), the server's, or none. */
+function keyName(k: KeyIdentity): string {
+  if (!k.provider) return "Calls before keys were recorded";
+  if (k.key_source === "server") return "Server's key";
+  if (k.key_source === "project") return `Your key ${k.key_hint ?? ""}`.trim();
+  return "No key needed";
+}
+
+function keyId(k: KeyIdentity): string {
+  return `${k.provider}|${k.key_source}|${k.key_hint}`;
 }
 
 export default async function UsagePage(props: PageProps<"/usage">) {
@@ -31,18 +74,15 @@ export default async function UsagePage(props: PageProps<"/usage">) {
   const p = period === "all" ? "all" : "month";
   const u = await apiFetch<Usage>(`/usage?period=${p}`);
   const totalCalls = u.projects.reduce((n, x) => n + x.calls, 0);
-  const totalCost = u.projects.reduce((n, x) => n + Number(x.cost_usd), 0);
   const totalQueries = u.projects.reduce((n, x) => n + x.queries, 0);
   const callShare = u.call_limit
     ? Math.min(1, u.month_calls / u.call_limit)
-    : 0;
-  const costShare = u.budget_usd
-    ? Math.min(1, Number(u.month_cost_usd) / u.budget_usd)
     : 0;
   const resets = new Date(u.resets_on).toLocaleDateString(undefined, {
     day: "numeric",
     month: "long",
   });
+  const when = p === "month" ? "this month" : "all time";
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-4 py-10 sm:px-6">
@@ -52,7 +92,7 @@ export default async function UsagePage(props: PageProps<"/usage">) {
             Usage and limits
           </h1>
           <p className="lead mt-1">
-            AI calls, cost and latency per project. Every AI call is logged,
+            Tokens used per project, model and API key. Every AI call is logged,
             including failed ones.
           </p>
         </div>
@@ -73,7 +113,7 @@ export default async function UsagePage(props: PageProps<"/usage">) {
         </nav>
       </div>
 
-      <section className="grid gap-4 md:grid-cols-2">
+      <section className="grid gap-4 md:grid-cols-[1fr_2fr]">
         <Meter
           icon={Gauge}
           label="AI calls this month"
@@ -85,30 +125,105 @@ export default async function UsagePage(props: PageProps<"/usage">) {
               : "No monthly call limit is set."
           }
         />
-        <Meter
-          icon={Coins}
-          label="AI spend this month"
-          value={`${usd(u.month_cost_usd)}${u.budget_usd ? ` of ${usd(u.budget_usd)}` : ""}`}
-          share={costShare}
-          note="Models without prices in LLM_PRICES count as free."
-        />
+        <dl className="grid grid-cols-2 gap-4">
+          <Tile
+            icon={ArrowUpFromLine}
+            label={`Tokens sent, ${when}`}
+            value={formatInt(u.input_tokens)}
+            note="Prompts, data summaries and paper passages"
+          />
+          <Tile
+            icon={ArrowDownToLine}
+            label={`Tokens received, ${when}`}
+            value={formatInt(u.output_tokens)}
+            note="The model's replies"
+          />
+          <Tile
+            icon={Activity}
+            label="AI calls"
+            value={formatInt(totalCalls)}
+          />
+          <Tile
+            icon={Database}
+            label="Queries run"
+            value={formatInt(totalQueries)}
+            note={`Limits: ${u.limits.projects} projects, ${u.limits.datasets_per_project} datasets each, ${formatInt(u.limits.upload_mb)} MB per file`}
+          />
+        </dl>
       </section>
 
-      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Tile icon={Activity} label="AI calls" value={formatInt(totalCalls)} />
-        <Tile icon={Coins} label="AI cost" value={usd(totalCost)} />
-        <Tile
-          icon={Database}
-          label="Queries run"
-          value={formatInt(totalQueries)}
-        />
-        <Tile
-          icon={Timer}
-          label="Limits"
-          value={`${u.limits.projects} projects`}
-          note={`${u.limits.datasets_per_project} datasets each · ${formatInt(u.limits.upload_mb)} MB per file`}
-        />
-      </dl>
+      <section className="flex flex-col gap-3">
+        <div>
+          <h2 className="section-title">By API key</h2>
+          <p className="text-subtle mt-0.5 text-xs">
+            Keys are shown by their last four characters. Check the
+            provider&apos;s own billing page for what the tokens cost.
+          </p>
+        </div>
+        {u.keys.length === 0 ? (
+          <p className="text-muted text-sm">No AI calls {when}.</p>
+        ) : (
+          <div className="card overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-subtle text-left text-xs">
+                <tr className="border-line border-b">
+                  <th className="px-4 py-2.5 font-medium">Key</th>
+                  <th className="px-3 py-2.5 font-medium">Models</th>
+                  <th className="px-3 py-2.5 font-medium">Projects</th>
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    AI calls
+                  </th>
+                  <th className="px-3 py-2.5 text-right font-medium">
+                    Tokens sent
+                  </th>
+                  <th className="px-4 py-2.5 text-right font-medium">
+                    Tokens received
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-line divide-y">
+                {u.keys.map((k) => (
+                  <tr key={keyId(k)} className="align-top">
+                    <td className="px-4 py-3">
+                      <p className="flex items-center gap-1.5 font-medium">
+                        <KeyRound
+                          className="text-subtle h-3.5 w-3.5"
+                          aria-hidden
+                        />
+                        {keyName(k)}
+                      </p>
+                      <p className="text-subtle mt-0.5 text-xs">
+                        {providerName(k)}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3">
+                      <ul className="flex flex-col gap-0.5">
+                        {k.models.map((m) => (
+                          <li key={m}>
+                            <code className="text-xs">{m}</code>
+                          </li>
+                        ))}
+                      </ul>
+                    </td>
+                    <td className="text-muted px-3 py-3 text-xs">
+                      {k.projects.join(", ")}
+                    </td>
+                    <td className="px-3 py-3 text-right tabular-nums">
+                      {formatInt(k.calls)}
+                    </td>
+                    <td className="px-3 py-3 text-right tabular-nums">
+                      {formatInt(k.input_tokens)}
+                    </td>
+                    <td className="px-4 py-3 text-right tabular-nums">
+                      {formatInt(k.output_tokens)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="flex flex-col gap-3">
         <h2 className="section-title">By project</h2>
@@ -121,10 +236,9 @@ export default async function UsagePage(props: PageProps<"/usage">) {
                 <tr className="border-line border-b">
                   <th className="px-4 py-2.5 font-medium">Project</th>
                   <th className="px-3 py-2.5 text-right font-medium">
-                    AI calls
+                    Tokens (sent / received)
                   </th>
-                  <th className="px-3 py-2.5 text-right font-medium">Tokens</th>
-                  <th className="px-3 py-2.5 text-right font-medium">Cost</th>
+                  <th className="px-3 py-2.5 font-medium">Model and key</th>
                   <th className="px-3 py-2.5 text-right font-medium">
                     Latency (avg / p95)
                   </th>
@@ -132,7 +246,7 @@ export default async function UsagePage(props: PageProps<"/usage">) {
                     Queries
                   </th>
                   <th className="px-4 py-2.5 font-medium">
-                    Where the calls went
+                    Where the tokens went
                   </th>
                 </tr>
               </thead>
@@ -146,22 +260,30 @@ export default async function UsagePage(props: PageProps<"/usage">) {
                       >
                         {x.title}
                       </Link>
+                      <p className="text-subtle mt-0.5 text-xs">
+                        {formatInt(x.calls)} AI call{x.calls === 1 ? "" : "s"}
+                      </p>
                       {x.failed_calls > 0 && (
                         <p className="mt-0.5 text-xs text-red-600 dark:text-red-400">
                           {x.failed_calls} failed
                         </p>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      {formatInt(x.calls)}
+                    <td className="px-3 py-3 text-right whitespace-nowrap tabular-nums">
+                      {x.calls ? (
+                        <>
+                          {formatInt(x.input_tokens)}
+                          <span className="text-subtle"> / </span>
+                          {formatInt(x.output_tokens)}
+                        </>
+                      ) : (
+                        <span className="text-subtle">–</span>
+                      )}
                     </td>
-                    <td className="text-muted px-3 py-3 text-right tabular-nums">
-                      {formatInt(x.input_tokens + x.output_tokens)}
+                    <td className="px-3 py-3">
+                      <ModelList models={x.models} />
                     </td>
-                    <td className="px-3 py-3 text-right tabular-nums">
-                      {usd(x.cost_usd)}
-                    </td>
-                    <td className="text-muted px-3 py-3 text-right tabular-nums">
+                    <td className="text-muted px-3 py-3 text-right whitespace-nowrap tabular-nums">
                       {x.calls
                         ? `${ms(x.avg_latency_ms)} / ${ms(x.p95_latency_ms)}`
                         : "–"}
@@ -175,7 +297,7 @@ export default async function UsagePage(props: PageProps<"/usage">) {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <StepBars steps={x.steps} total={x.calls} />
+                      <StepBars steps={x.steps} />
                     </td>
                   </tr>
                 ))}
@@ -185,6 +307,25 @@ export default async function UsagePage(props: PageProps<"/usage">) {
         )}
       </section>
     </main>
+  );
+}
+
+function ModelList({ models }: { models: ModelUsage[] }) {
+  if (models.length === 0)
+    return <span className="text-subtle text-xs">No AI calls</span>;
+  return (
+    <ul className="flex min-w-56 flex-col gap-1.5">
+      {models.map((m) => (
+        <li key={`${keyId(m)}|${m.model}`} className="text-xs">
+          <code>{m.model}</code>
+          <span className="text-subtle block">
+            {keyName(m)}
+            {m.provider && ` · ${providerName(m)}`} · {tokens(m.input_tokens)} /{" "}
+            {tokens(m.output_tokens)}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -255,32 +396,31 @@ function Tile({
   );
 }
 
-function StepBars({
-  steps,
-  total,
-}: {
-  steps: Usage["projects"][number]["steps"];
-  total: number;
-}) {
-  if (!total) return <span className="text-subtle text-xs">No AI calls</span>;
+function StepBars({ steps }: { steps: StepUsage[] }) {
+  const total = steps.reduce((n, s) => n + s.input_tokens + s.output_tokens, 0);
+  if (!steps.length)
+    return <span className="text-subtle text-xs">No AI calls</span>;
   return (
-    <ul className="flex min-w-48 flex-col gap-1.5">
-      {steps.slice(0, 5).map((s) => (
-        <li key={s.step} className="flex items-center gap-2 text-xs">
-          <span className="text-muted w-36 shrink-0 truncate">
-            {STEP_LABEL[s.step] ?? s.step}
-          </span>
-          <span className="bg-surface-3 h-1.5 flex-1 overflow-hidden rounded-full">
-            <span
-              className="bg-brand/70 block h-full rounded-full"
-              style={{ width: `${(100 * s.calls) / total}%` }}
-            />
-          </span>
-          <span className="text-subtle w-6 text-right tabular-nums">
-            {s.calls}
-          </span>
-        </li>
-      ))}
+    <ul className="flex min-w-72 flex-col gap-1.5">
+      {steps.slice(0, 5).map((s) => {
+        const t = s.input_tokens + s.output_tokens;
+        return (
+          <li key={s.step} className="flex items-center gap-2 text-xs">
+            <span className="text-muted w-32 shrink-0 truncate">
+              {STEP_LABEL[s.step] ?? s.step}
+            </span>
+            <span className="bg-surface-3 h-1.5 min-w-16 flex-1 overflow-hidden rounded-full">
+              <span
+                className="bg-brand/70 block h-full rounded-full"
+                style={{ width: `${total ? (100 * t) / total : 0}%` }}
+              />
+            </span>
+            <span className="text-subtle w-10 text-right tabular-nums">
+              {tokens(t)}
+            </span>
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -1,12 +1,11 @@
 """Per-user limits: projects, datasets, and AI use per calendar month.
 
-AI use is measured from `llm_calls` (every call is traced, including failed ones), summed over
-the user's projects since the first day of the month, UTC. A limit of 0 means no limit.
+AI use is the number of calls in `llm_calls` (every call is traced, failed ones too), summed
+over the user's projects since the first day of the month, UTC. A limit of 0 means no limit.
 """
 
 import datetime as dt
 from dataclasses import dataclass
-from decimal import Decimal
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
@@ -35,9 +34,7 @@ def next_month(now: dt.datetime | None = None) -> dt.date:
 @dataclass(frozen=True)
 class AIUsage:
     calls: int
-    cost_usd: Decimal
     call_limit: int
-    budget_usd: float
     resets_on: dt.date
 
     @property
@@ -45,15 +42,13 @@ class AIUsage:
         """Why the user is over their limit, or None."""
         if self.call_limit and self.calls >= self.call_limit:
             return f"{self.calls:,} of {self.call_limit:,} AI calls this month"
-        if self.budget_usd and self.cost_usd >= Decimal(str(self.budget_usd)):
-            return f"${self.cost_usd:.2f} of the ${self.budget_usd:.2f} monthly AI budget"
         return None
 
 
 async def ai_usage(session: AsyncSession, user_id: int) -> AIUsage:
     row = (
         await session.execute(
-            select(func.count(LLMCall.id), func.coalesce(func.sum(LLMCall.cost_usd), 0))
+            select(func.count(LLMCall.id))
             .join(Project, Project.id == LLMCall.project_id)
             .where(Project.user_id == user_id, LLMCall.created_at >= month_start())
         )
@@ -61,9 +56,7 @@ async def ai_usage(session: AsyncSession, user_id: int) -> AIUsage:
     s = get_settings()
     return AIUsage(
         calls=int(row[0]),
-        cost_usd=Decimal(row[1]),
         call_limit=s.monthly_llm_calls,
-        budget_usd=s.monthly_llm_budget_usd,
         resets_on=next_month(),
     )
 

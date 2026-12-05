@@ -92,13 +92,11 @@ class Extraction:
     llm_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
-    cost_usd: float = 0.0
 
     def count(self, reply: Any) -> None:
         self.llm_calls += 1
         self.input_tokens += int(getattr(reply, "input_tokens", 0) or 0)
         self.output_tokens += int(getattr(reply, "output_tokens", 0) or 0)
-        self.cost_usd += float(getattr(reply, "cost_usd", 0) or 0)
 
 
 async def extract(

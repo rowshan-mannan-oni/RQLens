@@ -8,8 +8,7 @@ import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
-from typing import Any, cast
+from typing import Any, TypedDict, cast
 
 import httpx2
 from openai import AsyncOpenAI
@@ -17,7 +16,7 @@ from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
 from api.config import get_settings
-from api.llm.pricing import cost_usd
+from api.llm.providers import key_hint, provider_for_url
 from api.llm.tracing import Tracer, TraceRecord, db_tracer
 
 Message = Mapping[str, Any]
@@ -41,12 +40,19 @@ class LLMResult[T: BaseModel]:
     model: str
     input_tokens: int
     output_tokens: int
-    cost_usd: Decimal
     latency_ms: int
     tool_calls: tuple[ToolCall, ...] = ()
     # The assistant message as returned, to append to the conversation. Provider-specific
     # fields (such as Gemini thought signatures on tool calls) are kept.
     message: dict[str, Any] | None = None
+
+
+class KeyIdentity(TypedDict):
+    """Who pays for a call; stored with each trace. The hint is the key's last four characters."""
+
+    provider: str | None
+    key_source: str | None
+    key_hint: str | None
 
 
 class LLMClient:
@@ -58,18 +64,24 @@ class LLMClient:
         model: str,
         timeout_s: float = 60.0,
         max_retries: int = 3,
-        prices: Mapping[str, tuple[float, float]] | None = None,
         tracer: Tracer = db_tracer,
         http_client: httpx2.AsyncClient | None = None,
         embedding_model: str = "",
         json_schema: bool = True,
+        provider: str | None = None,
+        key_source: str | None = None,
     ) -> None:
         self.model = model
         self.embedding_model = embedding_model
         # False: the endpoint ignores response_format json_schema; the schema goes in the prompt.
         self.json_schema = json_schema
-        self._prices = prices or {}
         self._tracer = tracer
+        # Recorded with every call, so usage can be shown per provider and key.
+        self._who: KeyIdentity = {
+            "provider": provider,
+            "key_source": key_source if api_key else None,
+            "key_hint": key_hint(api_key) if api_key else None,
+        }
         self._client = AsyncOpenAI(
             base_url=base_url,
             api_key=api_key or "unset",
@@ -87,9 +99,10 @@ class LLMClient:
             model=s.llm_model,
             timeout_s=s.llm_timeout_s,
             max_retries=s.llm_max_retries,
-            prices=s.llm_prices,
             tracer=tracer,
             embedding_model=s.llm_embedding_model,
+            provider=provider_for_url(s.llm_base_url),
+            key_source="server",
         )
 
     async def complete(
@@ -128,6 +141,7 @@ class LLMClient:
                 project_id=project_id,
                 eval_run_id=eval_run_id,
                 request_json=request,
+                **self._who,
                 **fields,
             )
 
@@ -139,7 +153,6 @@ class LLMClient:
                 trace(
                     input_tokens=0,
                     output_tokens=0,
-                    cost_usd=Decimal(0),
                     latency_ms=round((time.perf_counter() - started) * 1000),
                     response_json={"error": f"{type(exc).__name__}: {exc}"},
                 )
@@ -149,7 +162,6 @@ class LLMClient:
 
         input_tokens = response.usage.prompt_tokens if response.usage else 0
         output_tokens = response.usage.completion_tokens if response.usage else 0
-        cost = cost_usd(self._prices, model, input_tokens, output_tokens)
         choice = response.choices[0].message if response.choices else None
         text = (choice.content or "") if choice else ""
         tool_calls = tuple(
@@ -162,7 +174,6 @@ class LLMClient:
             trace(
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
-                cost_usd=cost,
                 latency_ms=latency_ms,
                 response_json=response.model_dump(mode="json"),
             )
@@ -173,7 +184,6 @@ class LLMClient:
             model=model,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
-            cost_usd=cost,
             latency_ms=latency_ms,
             tool_calls=tool_calls,
             message=choice.model_dump(mode="json", exclude_none=True) if choice else None,
@@ -202,10 +212,10 @@ class LLMClient:
                     eval_run_id=eval_run_id,
                     input_tokens=input_tokens,
                     output_tokens=0,
-                    cost_usd=cost_usd(self._prices, self.embedding_model, input_tokens, 0),
                     latency_ms=round((time.perf_counter() - started) * 1000),
                     request_json={"model": self.embedding_model, "inputs": len(texts)},
                     response_json=response,
+                    **self._who,
                 )
             )
 
@@ -232,7 +242,7 @@ class LLMClient:
     ) -> LLMResult[T]:
         """Completion parsed into `schema`. On invalid output, retry with the error appended.
 
-        Token counts and cost in the result cover all attempts.
+        Token counts in the result cover all attempts.
         """
         json_schema = schema.model_json_schema()
         response_format: dict[str, Any] | None = {
@@ -250,7 +260,6 @@ class LLMClient:
                 }
             )
         input_tokens = output_tokens = latency_ms = 0
-        cost = Decimal(0)
         error = ""
 
         for _ in range(max_attempts):
@@ -259,7 +268,6 @@ class LLMClient:
             )
             input_tokens += result.input_tokens
             output_tokens += result.output_tokens
-            cost += result.cost_usd
             latency_ms += result.latency_ms
             try:
                 parsed = schema.model_validate_json(_strip_code_fence(result.text))
@@ -280,7 +288,6 @@ class LLMClient:
                 model=result.model,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
-                cost_usd=cost,
                 latency_ms=latency_ms,
             )
 

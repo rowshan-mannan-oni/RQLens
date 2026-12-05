@@ -98,7 +98,6 @@ async def sweep_paper(ctx: dict[str, Any], answer_id: int) -> str:
         "llm_calls": result.llm_calls,
         "input_tokens": result.input_tokens,
         "output_tokens": result.output_tokens,
-        "cost_usd": str(result.cost_usd),
         "retried": bool(result.retried),
     }
     await _store(

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.config import get_settings
 from api.db.models import ProjectLLMSettings
 from api.llm.client import LLMClient
-from api.llm.providers import PROVIDERS, decrypt_key
+from api.llm.providers import PROVIDERS, decrypt_key, provider_for_url
 from api.llm.tracing import Tracer, db_tracer
 
 NOT_CONFIGURED = "No AI model is set up for this project. Add one in the project's Settings tab."
@@ -89,9 +89,12 @@ def client_from_config(config: LLMConfig, tracer: Tracer = db_tracer) -> LLMClie
         model=config.model,
         timeout_s=s.llm_timeout_s,
         max_retries=s.llm_max_retries,
-        prices=s.llm_prices,
         tracer=tracer,
         embedding_model=config.embedding_model,
+        provider=(
+            provider_for_url(config.base_url) if config.source == "environment" else config.provider
+        ),
+        key_source="server" if config.source == "environment" else "project",
         json_schema=config.json_schema,
     )
 

@@ -201,9 +201,6 @@ function HowComputed({ message }: { message: ChatMessage }) {
           {usage.llm_calls} AI calls · {usage.tool_calls} tool calls ·{" "}
           {formatInt(usage.tokens)} tokens ·{" "}
           {(usage.duration_ms / 1000).toFixed(1)} s
-          {Number(usage.cost_usd) > 0 && (
-            <> · ${Number(usage.cost_usd).toFixed(4)}</>
-          )}
           {usage.grounding_retries > 0 && (
             <> · answer rewritten once to fix numbers</>
           )}

@@ -80,6 +80,15 @@ PROVIDERS: dict[str, Provider] = {
 FIXED_URL = {"openai", "anthropic", "gemini", "huggingface"}
 
 
+def provider_for_url(base_url: str) -> str:
+    """The provider a base URL belongs to (for the server's LLM_* default), else "custom"."""
+    host = urlparse(base_url).hostname or ""
+    for p in PROVIDERS.values():
+        if p.base_url and urlparse(p.base_url).hostname == host:
+            return p.id
+    return "ollama" if urlparse(base_url).port == 11434 else "custom"
+
+
 def fernet(secret: str) -> Fernet:
     """Fernet key derived from the app secret, so no extra key needs to be configured."""
     if not secret:
