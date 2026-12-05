@@ -415,7 +415,7 @@ export function PaperChat({
             ) : null}
             <span className="text-subtle">
               {mode === "each"
-                ? "Reads every paper on its own: one answer per paper, in a table. You see the cost first."
+                ? "Reads every paper on its own: one answer per paper, in a table. You see the tokens it takes first."
                 : "Searches the papers and answers from the best passages."}
             </span>
           </div>

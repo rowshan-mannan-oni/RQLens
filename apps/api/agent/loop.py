@@ -12,7 +12,6 @@ import re
 import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -111,7 +110,6 @@ async def run_agent(
     box.state.numbers += grounding.collect_numbers(turn, [m.get("content") for m in history])
 
     tokens = llm_calls = 0
-    cost = Decimal(0)
     tool_calls = 0
     tool_limit = limits.max_tool_calls
     rejections = rate_waits = 0
@@ -122,7 +120,6 @@ async def run_agent(
             "llm_calls": llm_calls,
             "tool_calls": tool_calls,
             "tokens": tokens,
-            "cost_usd": str(cost),
             "sql_errors": box.state.sql_errors,
             "grounding_retries": rejections,
             "duration_ms": round((time.perf_counter() - started) * 1000),
@@ -198,7 +195,6 @@ async def run_agent(
             return
         llm_calls += 1
         tokens += result.input_tokens + result.output_tokens
-        cost += result.cost_usd
 
         if not result.tool_calls:
             # The model replied in plain text. Accept it as the answer, still checked.

@@ -12,7 +12,6 @@ import logging
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -213,14 +212,12 @@ class Answer:
     retried: bool = False
     input_tokens: int = 0
     output_tokens: int = 0
-    cost_usd: Decimal = Decimal(0)
     calls: int = 0
 
     def count(self, result: Any) -> None:
         self.calls += 1
         self.input_tokens += result.input_tokens
         self.output_tokens += result.output_tokens
-        self.cost_usd += result.cost_usd
 
     @property
     def text(self) -> str:

@@ -291,7 +291,6 @@ export type ChatMessage = {
     llm_calls: number;
     tool_calls: number;
     tokens: number;
-    cost_usd: string;
     sql_errors: number;
     grounding_retries: number;
     duration_ms: number;
@@ -516,25 +515,38 @@ export type Insights = { run: InsightRun | null; insights: Insight[] };
 
 // Usage (apps/api/routes/usage.py)
 
-export type StepUsage = {
-  step: string;
+type TokenUsage = {
   calls: number;
-  cost_usd: string;
+  input_tokens: number;
+  output_tokens: number;
+};
+
+export type StepUsage = TokenUsage & {
+  step: string;
   avg_latency_ms: number;
 };
 
-export type ProjectUsage = {
+/** Who paid for a call: null provider and key for calls made before they were recorded. */
+export type KeyIdentity = {
+  provider: string | null;
+  key_source: "project" | "server" | null;
+  key_hint: string | null;
+};
+
+export type ModelUsage = TokenUsage & KeyIdentity & { model: string };
+
+export type KeyUsage = TokenUsage &
+  KeyIdentity & { projects: string[]; models: string[] };
+
+export type ProjectUsage = TokenUsage & {
   project_id: number;
   title: string;
-  calls: number;
   failed_calls: number;
-  input_tokens: number;
-  output_tokens: number;
-  cost_usd: string;
   avg_latency_ms: number;
   p95_latency_ms: number;
   queries: number;
   avg_query_ms: number;
+  models: ModelUsage[];
   steps: StepUsage[];
 };
 
@@ -542,11 +554,12 @@ export type Usage = {
   period: "month" | "all";
   since: string | null;
   month_calls: number;
-  month_cost_usd: string;
   call_limit: number;
-  budget_usd: number;
   resets_on: string;
   limits: { projects: number; datasets_per_project: number; upload_mb: number };
+  input_tokens: number;
+  output_tokens: number;
+  keys: KeyUsage[];
   projects: ProjectUsage[];
 };
 
@@ -801,7 +814,7 @@ export type PaperChatMessage = {
     passages: number;
     papers: number;
   } | null;
-  usage: { calls: number; cost_usd: number } | null;
+  usage: { calls: number; input_tokens: number; output_tokens: number } | null;
   mode?: "each" | null; // user messages asked of each paper in turn
   sweep?: PaperSweep | null; // assistant messages of kind "sweep"
   asked_by?: string | null; // user messages someone else asked (shared chats)
@@ -817,8 +830,7 @@ export type SweepEstimate = {
   input_tokens: number;
   output_tokens: number;
   model: string | null;
-  cost_usd: string | null; // null when the model's price is not configured
-  max_cost_usd: string | null;
+  max_tokens: number; // in and out, with every likely retry
 };
 
 export type SweepSuggestion = {
@@ -868,7 +880,7 @@ export type PaperSweep = {
   estimate: SweepEstimate | null;
   counts: Partial<Record<SweepAnswer["status"], number>>;
   finished: boolean;
-  usage: { llm_calls: number; tokens: number; cost_usd: string };
+  usage: { llm_calls: number; tokens: number };
   answers: SweepAnswer[];
 };
 

@@ -1,5 +1,4 @@
 import json
-from decimal import Decimal
 from typing import Any
 
 import httpx2
@@ -7,7 +6,6 @@ import pytest
 from pydantic import BaseModel
 
 from api.llm.client import LLMClient, StructuredOutputError
-from api.llm.pricing import cost_usd
 from api.llm.tracing import TraceRecord
 
 
@@ -54,18 +52,14 @@ def make_client(provider: FakeProvider, traces: list[TraceRecord]) -> LLMClient:
 
     return LLMClient(
         base_url="https://llm.test/v1",
-        api_key="k",
+        api_key="sk-test-1234abcd",
         model="m",
         max_retries=0,
-        prices={"m": (1.0, 4.0)},
         tracer=tracer,
+        provider="openai",
+        key_source="project",
         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(provider)),
     )
-
-
-def test_cost() -> None:
-    assert cost_usd({"m": (1.0, 4.0)}, "m", 1_000_000, 500_000) == Decimal(3)
-    assert cost_usd({}, "free-model", 1000, 1000) == 0
 
 
 async def test_complete_is_traced() -> None:
@@ -76,9 +70,34 @@ async def test_complete_is_traced() -> None:
 
     assert result.text == "hello"
     assert (result.input_tokens, result.output_tokens) == (100, 20)
-    assert result.cost_usd == Decimal("0.00018")
     assert len(traces) == 1
     assert traces[0].project_id == 7 and traces[0].step == "t"
+    # Usage is shown per provider and key: the last four characters, never the key.
+    assert (traces[0].provider, traces[0].key_source, traces[0].key_hint) == (
+        "openai",
+        "project",
+        "…abcd",
+    )
+    assert "sk-test" not in repr(traces[0])
+
+
+def test_no_key_is_recorded_as_none() -> None:
+    from api.llm.client import LLMClient
+
+    client = LLMClient(
+        base_url="http://localhost:11434/v1", api_key="", model="m", provider="ollama",
+        key_source="project",
+    )  # fmt: skip
+    assert client._who == {"provider": "ollama", "key_source": None, "key_hint": None}
+
+
+def test_provider_for_url() -> None:
+    from api.llm.providers import provider_for_url
+
+    assert provider_for_url("https://generativelanguage.googleapis.com/v1beta/openai/") == "gemini"
+    assert provider_for_url("https://api.openai.com/v1") == "openai"
+    assert provider_for_url("http://host.docker.internal:11434/v1") == "ollama"
+    assert provider_for_url("https://api.groq.com/openai/v1") == "custom"
 
 
 async def test_structured_retries_with_validation_error() -> None:

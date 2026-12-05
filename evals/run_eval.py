@@ -25,7 +25,6 @@ import tempfile
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
-from decimal import Decimal
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -196,7 +195,7 @@ def summarise(results: list[dict[str, Any]], meta: dict[str, Any]) -> str:
         f"| Mean tool calls | {sum(r['tool_calls'] for r in results) / n:.1f} |",
         f"| Failed queries | {sum(r['sql_errors'] for r in results)} |",
         f"| Grounding retries | {sum(r['grounding_retries'] for r in results)} |",
-        f"| Total cost (USD) | {sum(Decimal(r['cost_usd']) for r in results):.4f} |",
+        f"| Total tokens | {sum(r['tokens'] for r in results):,} |",
         f"| Mean latency | {sum(r['duration_ms'] for r in results) / n / 1000:.1f} s |",
         "",
         "| Category | Accuracy |",

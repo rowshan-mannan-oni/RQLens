@@ -103,11 +103,11 @@ def test_ask_each_paper(fake_model: str) -> None:
         chat = c.post(f"/projects/{project}/paper-chats", json={}).json()["id"]
         base = f"/projects/{project}/paper-chats/{chat}/sweeps"
 
-        # The estimate: both papers asked, no price configured, the column suggested.
+        # The estimate: both papers asked, in tokens, the column suggested.
         est = c.post(f"{base}/estimate", json={"question": QUESTION}).json()
         assert est["configured"] and est["message"] is None
         assert est["estimate"]["papers"] == 2 and est["estimate"]["ask"] == 2
-        assert est["estimate"]["input_tokens"] > 0 and est["estimate"]["cost_usd"] is None
+        assert est["estimate"]["input_tokens"] > 0 and est["estimate"]["max_tokens"] > 0
         [suggested] = est["suggestions"]
         assert suggested["column_key"] == limits["key"] and suggested["filled"] == 1
 

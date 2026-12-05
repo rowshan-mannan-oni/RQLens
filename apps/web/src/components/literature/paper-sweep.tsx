@@ -51,15 +51,8 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T;
 }
 
-function formatCost(usd: string | null): string | null {
-  if (usd == null) return null;
-  const n = Number(usd);
-  if (n === 0) return "$0";
-  return n < 0.01 ? "under $0.01" : `about $${n.toFixed(2)}`;
-}
-
 /**
- * Before asking each paper: how many papers the AI will read, the tokens and cost that takes,
+ * Before asking each paper: how many papers the AI will read, the tokens that takes,
  * and table columns whose values can be reused instead. Nothing runs until "Ask".
  */
 export function SweepPlan({
@@ -122,8 +115,6 @@ export function SweepPlan({
   }
 
   const est = plan?.estimate;
-  const cost = formatCost(est?.cost_usd ?? null);
-  const maxCost = formatCost(est?.max_cost_usd ?? null);
   return (
     <div className="border-brand/40 bg-brand-soft/40 mb-3 flex flex-col gap-3 rounded-xl border p-4 text-sm">
       <div className="flex items-start justify-between gap-3">
@@ -173,17 +164,17 @@ export function SweepPlan({
               <>
                 : about {formatInt(Math.round(est.input_tokens / 1000) * 1000)}{" "}
                 tokens in, {formatInt(est.output_tokens)} out
-                {est.model && ` with ${est.model}`}.{" "}
-                {cost ? (
-                  <span className="font-medium">
-                    Cost {cost}
-                    {maxCost && maxCost !== cost && ` (at most ${maxCost})`}.
-                  </span>
-                ) : (
+                {est.model && ` with ${est.model}`}
+                {est.max_tokens > est.input_tokens + est.output_tokens && (
                   <span className="text-subtle">
-                    No price is set for this model, so the cost cannot be shown.
+                    {" "}
+                    (up to {formatInt(
+                      Math.round(est.max_tokens / 1000) * 1000,
+                    )}{" "}
+                    in all if some answers are retried)
                   </span>
                 )}
+                .
               </>
             )}
             {est.ask === 0 && "."}
@@ -335,7 +326,6 @@ export function SweepAnswers({
   const c = sweep.counts;
   const read = total - (c.queued ?? 0) - (c.running ?? 0);
   const shown = sweep.answers.filter((a) => matches(a, filter));
-  const cost = Number(sweep.usage.cost_usd);
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -349,7 +339,7 @@ export function SweepAnswers({
             {sweep.reuse &&
               ` · values from ${sweep.reuse.table} › ${sweep.reuse.label} reused`}
             {sweep.usage.llm_calls > 0 &&
-              ` · ${formatInt(sweep.usage.llm_calls)} AI calls, ${formatInt(sweep.usage.tokens)} tokens${cost > 0 ? `, $${cost.toFixed(cost < 0.01 ? 4 : 2)}` : ""}`}
+              ` · ${formatInt(sweep.usage.llm_calls)} AI calls, ${formatInt(sweep.usage.tokens)} tokens`}
           </p>
           {!sweep.finished && (
             <div

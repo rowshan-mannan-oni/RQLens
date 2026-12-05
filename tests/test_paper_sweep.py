@@ -1,7 +1,5 @@
 """Ask each paper: the question as a column, and the estimate shown before running."""
 
-from decimal import Decimal
-
 from api.papers.sweep import OUTPUT_TOKENS, estimate, question_column
 from api.review.extract import LONG_PAPER_CHARS
 
@@ -23,23 +21,16 @@ def test_question_as_a_column() -> None:
 def test_estimate_counts_papers_and_caps_long_ones() -> None:
     column = question_column("Which limitations?", "text")
     chars = {1: 4_000, 2: 10 * LONG_PAPER_CHARS, 3: 8_000}
-    est = estimate(chars, [1, 2], 1, model="m", prices={}, column=column)
+    est = estimate(chars, [1, 2], 1, model="m", column=column)
     assert (est.papers, est.reused, est.ask) == (3, 1, 2)
     assert est.output_tokens == 2 * OUTPUT_TOKENS
-    one_long = estimate(chars, [2], 0, model="m", prices={}, column=column)
-    one_short = estimate(chars, [1], 0, model="m", prices={}, column=column)
+    one_long = estimate(chars, [2], 0, model="m", column=column)
+    one_short = estimate(chars, [1], 0, model="m", column=column)
     # A long paper costs what extraction sends at most, not its whole text.
     assert one_long.input_tokens - one_short.input_tokens == (LONG_PAPER_CHARS - 4_000) // 4
-    assert est.cost_usd is None and est.max_cost_usd is None  # no price configured
+    # The "up to" figure allows for retries.
+    assert est.max_tokens > est.input_tokens + est.output_tokens
+    assert "cost_usd" not in est.to_json()
 
-
-def test_estimate_prices_when_the_model_has_a_price() -> None:
-    column = question_column("Which limitations?", "text")
-    est = estimate({1: 40_000}, [1], 0, model="m", prices={"m": (1.0, 4.0)}, column=column)
-    expected = (Decimal(est.input_tokens) * 1 + Decimal(est.output_tokens) * 4) / 1_000_000
-    assert est.cost_usd == expected
-    assert est.max_cost_usd is not None and est.max_cost_usd > est.cost_usd
-    assert est.to_json()["cost_usd"] == str(expected)
-
-    none = estimate({}, [], 4, model="m", prices={"m": (1.0, 4.0)}, column=column)
-    assert none.ask == 0 and none.input_tokens == 0 and none.cost_usd == 0
+    none = estimate({}, [], 4, model="m", column=column)
+    assert none.ask == 0 and none.input_tokens == 0 and none.max_tokens == 0

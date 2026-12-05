@@ -406,7 +406,6 @@ async def _answer(
                     "calls": out.calls,
                     "input_tokens": out.input_tokens,
                     "output_tokens": out.output_tokens,
-                    "cost_usd": float(out.cost_usd),
                 },
             )
         except Exception as exc:

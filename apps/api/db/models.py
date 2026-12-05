@@ -4,7 +4,6 @@ Uploaded data itself lives in a per-project DuckDB file, not here.
 """
 
 from datetime import datetime
-from decimal import Decimal
 from typing import Any, ClassVar
 
 from sqlalchemy import (
@@ -14,7 +13,6 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     MetaData,
-    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -476,7 +474,7 @@ class PaperSweepAnswer(Base):
     citations_json: Mapped[Json | None]  # as review_cells.citations_json
     confidence: Mapped[str | None] = mapped_column(String(8))
     note: Mapped[str | None] = mapped_column(Text)
-    usage_json: Mapped[Json | None]  # AI calls, tokens and cost for this paper
+    usage_json: Mapped[Json | None]  # AI calls and tokens for this paper
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
@@ -518,7 +516,6 @@ class EvalResult(Base):
     case_id: Mapped[str] = mapped_column(String(200))
     passed: Mapped[bool]
     details_json: Mapped[Json | None]
-    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
 
 
 class LLMCall(TimestampMixin, Base):
@@ -532,7 +529,11 @@ class LLMCall(TimestampMixin, Base):
     prompt_version: Mapped[str | None] = mapped_column(String(64))
     input_tokens: Mapped[int] = mapped_column(default=0)
     output_tokens: Mapped[int] = mapped_column(default=0)
-    cost_usd: Mapped[Decimal] = mapped_column(Numeric(12, 6), default=Decimal(0))
     latency_ms: Mapped[int] = mapped_column(default=0)
+    # Who paid for the call: the provider, and whether the project's own key or the server's
+    # (with its last four characters). Empty for calls made before these were recorded.
+    provider: Mapped[str | None] = mapped_column(String(32))
+    key_source: Mapped[str | None] = mapped_column(String(16))
+    key_hint: Mapped[str | None] = mapped_column(String(16))
     request_json: Mapped[Json | None]
     response_json: Mapped[Json | None]

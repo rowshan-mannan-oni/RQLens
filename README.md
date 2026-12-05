@@ -26,7 +26,7 @@ RQ Lens is a companion for researchers working with a tabular dataset. Upload yo
 | **Sharing and comments** | Share a project by email with viewers (read and comment) or editors (also change data, questions and tables). Comment threads on the project, each research question and each literature-table cell, with resolve. |
 | **Reference libraries** | Import a BibTeX or RIS export from Zotero, Mendeley or EndNote: papers get exact metadata and citation keys, matched by DOI or title, including PDFs uploaded later. Scanned papers are read with OCR. |
 | **AI model per project** | Each project owner chooses the AI provider in the project's **Settings** tab: OpenAI, Anthropic Claude, Google Gemini, Hugging Face, a local Ollama model, or any OpenAI-compatible service. Paste a key, test the connection (it lists the provider's models), and save. Keys are stored encrypted and never shown again. |
-| **Usage and limits** | Every AI call and query is logged. The Usage page shows calls, tokens, cost and latency (average and p95) per project. Per-user limits cover projects, datasets, upload size and monthly AI calls and spend. |
+| **Usage and limits** | Every AI call and query is logged. The Usage page shows the tokens sent and received per project, model and API key (the project's own key, by its last four characters, or the server's), plus calls and latency (average and p95). Per-user limits cover projects, datasets, upload size and monthly AI calls. |
 
 To try it without your own data, click **Try a sample project**. This loads the Palmer penguins data with three research questions, and works without an AI key.
 
@@ -66,7 +66,7 @@ Design rules:
 1. **The data stays in DuckDB.** The LLM sees the schema, profile statistics, a few masked sample values and query results, never the raw table. Personal data (emails, phone numbers, IP addresses) is detected and masked before any AI call.
 2. **Generated SQL is guarded.** sqlglot allows one `SELECT` over the project's own tables. DuckDB runs read-only, with external access off, a memory limit and a 30-second timeout.
 3. **Decisions are deterministic, words are generated.** Verdicts come from rules in `apps/api/rq/verdict.py` and statistics from `apps/api/stats/`. The LLM explains and rewords, and its text is checked against the numbers it was given. If the model fails, rule-based text is used, so a result is never lost.
-4. **Everything is traced.** Each AI call (prompt version, tokens, cost, latency, errors) goes to `llm_calls`, and each query to `queries`, linked to the answer, verdict or insight it supports.
+4. **Everything is traced.** Each AI call (prompt version, tokens, provider and key, latency, errors) goes to `llm_calls`, and each query to `queries`, linked to the answer, verdict or insight it supports.
 
 | Path | Contents |
 |---|---|
@@ -246,7 +246,7 @@ The real-model benchmarks (chat accuracy on 120 to 150 questions, planted-issue 
 - **Candidate keys are single columns.** Composite keys are not detected.
 - **Old Excel files.** `.xls` is not read; save it as `.xlsx`. Only the first sheet with data is loaded.
 - **The AI steps depend on the model.** Parsing questions, mapping them to columns, and chat quality vary with the model, and have not yet been benchmarked against a real model.
-- **Costs of project-chosen models are not priced.** The Usage page shows a cost only for models listed in `LLM_PRICES`; other models count as $0, so the monthly spend limit does not cover them (the monthly call limit still does). Check your provider's own billing page.
+- **No money amounts.** The Usage page counts tokens, not dollars, because prices differ by provider, model and plan. Check your provider's own billing page for what the tokens cost. The monthly limit counts AI calls.
 - **Sharing has no notifications.** Owners share by email as viewer or editor, but no email is sent; send the project link yourself. Comments do not notify anyone either.
 - **OCR is approximate.** Scanned pages are read with OCR (a few seconds per page, at most 60 pages), which can misread characters; check quotes from OCR'd pages. Equations are skipped, and tables are cited by their caption.
 - **Paper metadata is heuristic** unless you import a BibTeX or RIS file. Title and authors come from the first page's layout; correct them when the parser gets them wrong (they are editable).
