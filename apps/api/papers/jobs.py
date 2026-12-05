@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 from api.config import get_settings
 from api.db.models import Paper, Passage, ReferenceEntry
 from api.db.session import get_sessionmaker
+from api.llm.errors import DETAILS
 from api.llm.project import project_llm
 from api.papers import ocr
 from api.papers.parser import ParsedPaper, parse_pdf
@@ -43,7 +44,10 @@ async def parse_paper(ctx: dict[str, Any], paper_id: int) -> str:
             paper = await session.get(Paper, paper_id)
             if paper is not None:
                 paper.status = "failed"
-                paper.error = f"Could not read the PDF: {exc}"[:2000]
+                paper.error = (
+                    "This PDF could not be read. It may be damaged or password-protected."
+                    f"{DETAILS}{type(exc).__name__}: {exc}"
+                )[:2000]
                 await session.commit()
         return "failed"
 

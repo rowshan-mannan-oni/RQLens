@@ -7,6 +7,7 @@ import {
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { ErrorText } from "@/components/error-text";
 import { auth } from "@/auth";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { EmptyState } from "@/components/empty-state";
@@ -189,12 +190,15 @@ export default async function InsightsPage(
               </button>
             </form>
             {data.run?.status === "failed" && (
-              <p
+              <div
                 role="alert"
                 className="text-xs text-red-700 dark:text-red-400"
               >
-                Generation failed: {data.run.error}
-              </p>
+                <ErrorText
+                  text={data.run.error ?? ""}
+                  prefix="Generation failed. "
+                />
+              </div>
             )}
             {data.run?.status === "done" && (
               <dl className="border-line grid grid-cols-2 gap-3 border-t pt-3 text-sm">

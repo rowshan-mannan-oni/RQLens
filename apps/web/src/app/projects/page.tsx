@@ -1,8 +1,18 @@
-import { ArrowRight, FolderOpen, Plus, Sparkles } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  ChartNoAxesColumn,
+  Database,
+  FolderOpen,
+  Plus,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
 import Link from "next/link";
 
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { apiFetch } from "@/lib/api";
+import { formatAgo, formatInt } from "@/lib/format";
 import type { Project } from "@/lib/types";
 
 import { deleteProject } from "./[id]/actions";
@@ -17,8 +27,8 @@ export default async function ProjectsPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
           <p className="lead mt-1">
-            A project holds your datasets, research questions, insights and
-            chats about one study.
+            A project holds your datasets, papers, research questions, insights
+            and chats about one study.
           </p>
         </div>
         <form action={createSampleProject}>
@@ -107,18 +117,22 @@ export default async function ProjectsPage() {
                   {p.title}
                 </Link>
               </h2>
-              <p className="text-muted mt-1 line-clamp-2 text-sm">
-                {p.topic || "No research topic yet."}
-              </p>
+              {p.topic && (
+                <p className="text-muted mt-1 line-clamp-2 text-sm">
+                  {p.topic}
+                </p>
+              )}
             </div>
+            {p.counts && <Contents counts={p.counts} />}
             <div className="text-subtle flex items-center justify-between text-xs">
-              <span>
-                Created{" "}
-                {new Date(p.created_at).toLocaleDateString(undefined, {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })}
+              <span
+                title={`Created ${new Date(p.created_at).toLocaleDateString(
+                  undefined,
+                  { day: "numeric", month: "short", year: "numeric" },
+                )}`}
+                suppressHydrationWarning
+              >
+                Active {formatAgo(p.last_activity ?? p.created_at)}
               </span>
               <ArrowRight
                 className="group-hover:text-brand h-4 w-4 transition group-hover:translate-x-0.5"
@@ -137,5 +151,30 @@ export default async function ProjectsPage() {
         </p>
       )}
     </main>
+  );
+}
+
+/** What a project holds: "1 dataset · 3 papers · 2 questions", or a nudge when it is empty. */
+function Contents({ counts }: { counts: NonNullable<Project["counts"]> }) {
+  const items: [LucideIcon, number, string][] = [
+    [Database, counts.datasets, "dataset"],
+    [BookOpen, counts.papers, "paper"],
+    [ChartNoAxesColumn, counts.questions, "question"],
+  ];
+  const shown = items.filter(([, n]) => n > 0);
+  if (shown.length === 0)
+    return (
+      <p className="text-subtle text-xs">Empty: add a dataset or papers.</p>
+    );
+  return (
+    <ul className="text-muted flex flex-wrap gap-x-3 gap-y-1 text-xs">
+      {shown.map(([Icon, n, noun]) => (
+        <li key={noun} className="flex items-center gap-1">
+          <Icon className="text-subtle h-3.5 w-3.5" aria-hidden />
+          {formatInt(n)} {noun}
+          {n === 1 ? "" : "s"}
+        </li>
+      ))}
+    </ul>
   );
 }

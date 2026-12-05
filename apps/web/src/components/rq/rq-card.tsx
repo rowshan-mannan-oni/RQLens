@@ -1,5 +1,6 @@
 import { ChevronRight, LoaderCircle, RefreshCw } from "lucide-react";
 
+import { ErrorText, errorMessage } from "@/components/error-text";
 import { AskAboutButton } from "@/components/chat/ask-about";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { MappingEditor } from "@/components/rq/mapping-editor";
@@ -121,12 +122,12 @@ export function RQCard({
           {rq.text}
         </h3>
         {rq.status === "failed" && (
-          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
-            The assessment failed: {rq.error}
-          </p>
+          <div role="alert" className="text-sm text-red-700 dark:text-red-400">
+            <ErrorText text={rq.error ?? ""} prefix="The assessment failed. " />
+          </div>
         )}
         {rq.error && working && (
-          <p className="text-subtle text-xs">{rq.error}</p>
+          <p className="text-subtle text-xs">{errorMessage(rq.error)}</p>
         )}
       </header>
 

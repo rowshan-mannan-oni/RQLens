@@ -74,6 +74,45 @@ export default async function LiteraturePage(
     ]),
   );
 
+  // With no papers yet, uploading is the first thing to do; afterwards asking and the
+  // tables come first and the paper list below them.
+  const paperSection = (
+    <section className="flex flex-col gap-3">
+      <PaperIntake
+        summary={
+          papers.length > 0 && (
+            <span className="text-muted text-xs">
+              {ready} of {papers.length} ready
+            </span>
+          )
+        }
+        waiting={references.filter((r) => r.paper_id == null).length}
+        startOpen={papers.length === 0}
+        upload={<PaperUpload projectId={projectId} />}
+        references={
+          <ReferenceImport projectId={projectId} entries={references} />
+        }
+      />
+      {papers.length > 0 && (
+        <PaperList
+          projectId={projectId}
+          papers={papers}
+          tables={tables}
+          progress={progress}
+          me={session.user.email?.toLowerCase() ?? null}
+        />
+      )}
+      <p className="text-subtle flex items-start gap-1.5 text-xs">
+        <BadgeCheck
+          className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600"
+          aria-hidden
+        />
+        Title, authors and year come from the PDF itself. You can correct them,
+        and your edits in the table are never overwritten.
+      </p>
+    </section>
+  );
+
   return (
     <div className="flex flex-col gap-8">
       <AutoRefresh active={reading} ms={2500} />
@@ -86,6 +125,8 @@ export default async function LiteraturePage(
           tables, by hand or with the AI. Every AI value cites its sentences.
         </p>
       </div>
+
+      {papers.length === 0 && paperSection}
 
       <AskPapersPanel
         projectId={projectId}
@@ -159,40 +200,7 @@ export default async function LiteraturePage(
         </ul>
       </section>
 
-      <section className="flex flex-col gap-3">
-        <PaperIntake
-          summary={
-            papers.length > 0 && (
-              <span className="text-muted text-xs">
-                {ready} of {papers.length} ready
-              </span>
-            )
-          }
-          waiting={references.filter((r) => r.paper_id == null).length}
-          startOpen={papers.length === 0}
-          upload={<PaperUpload projectId={projectId} />}
-          references={
-            <ReferenceImport projectId={projectId} entries={references} />
-          }
-        />
-        {papers.length > 0 && (
-          <PaperList
-            projectId={projectId}
-            papers={papers}
-            tables={tables}
-            progress={progress}
-            me={session.user.email?.toLowerCase() ?? null}
-          />
-        )}
-        <p className="text-subtle flex items-start gap-1.5 text-xs">
-          <BadgeCheck
-            className="mt-px h-3.5 w-3.5 shrink-0 text-emerald-600"
-            aria-hidden
-          />
-          Title, authors and year come from the PDF itself. You can correct
-          them, and your edits in the table are never overwritten.
-        </p>
-      </section>
+      {papers.length > 0 && paperSection}
     </div>
   );
 }

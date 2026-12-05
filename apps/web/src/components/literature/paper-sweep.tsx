@@ -13,6 +13,7 @@ import {
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 
+import { errorMessage } from "@/components/error-text";
 import { ChatExport } from "@/components/ask/chat-export";
 import { formatInt } from "@/lib/format";
 import type {
@@ -530,9 +531,12 @@ function AnswerValue({ answer: a }: { answer: SweepAnswer }) {
     );
   if (a.status === "failed")
     return (
-      <span className="inline-flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400">
+      <span
+        className="inline-flex items-start gap-1.5 text-xs text-red-700 dark:text-red-400"
+        title={a.note ?? undefined}
+      >
         <AlertTriangle className="mt-px h-3 w-3 shrink-0" aria-hidden />
-        {a.note ?? "The AI could not answer."}
+        {errorMessage(a.note) ?? "The AI could not answer."}
       </span>
     );
   if (a.status === "not_found")

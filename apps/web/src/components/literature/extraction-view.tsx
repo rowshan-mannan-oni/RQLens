@@ -25,6 +25,7 @@ import {
   reviewCell,
   setCell,
 } from "@/app/projects/[id]/literature/actions";
+import { errorMessage } from "@/components/error-text";
 import type { ActionState } from "@/components/confirm-dialog";
 import {
   aiFailure,
@@ -626,9 +627,12 @@ function Field({
           <span className="text-subtle italic">{cell.note}</span>
         )}
         {cell?.status === "failed" && (
-          <span className="flex items-center gap-1 text-red-600 dark:text-red-400">
+          <span
+            className="flex items-center gap-1 text-red-600 dark:text-red-400"
+            title={cell.note ?? undefined}
+          >
             <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            {cell.note ?? "The AI could not fill this field."}
+            {errorMessage(cell.note) ?? "The AI could not fill this field."}
           </span>
         )}
         {!filling && aiFailure(cell) && (

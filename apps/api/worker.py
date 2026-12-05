@@ -35,6 +35,8 @@ from api.ingest.pipeline import (
 )
 from api.insights.jobs import generate_insights
 from api.limits import ai_usage, over_limit_message
+from api.llm.errors import DETAILS, retrying
+from api.llm.errors import describe as describe_failure
 from api.llm.project import project_llm
 from api.observability import init_error_tracking
 from api.papers.jobs import embed_paper, parse_paper
@@ -215,11 +217,13 @@ async def _build(
                 )
     except Exception as exc:
         log.exception("building dataset %s failed", dataset_id)
-        detail = f"{type(exc).__name__}: {exc}"
+        detail = f"{DETAILS}{type(exc).__name__}: {exc}"
         if reprofile:  # the table and its previous profile are still there and usable
-            await _set_status(dataset_id, "ready", f"Re-profiling failed: {detail}"[:2000])
+            await _set_status(dataset_id, "ready", f"Re-profiling failed.{detail}"[:2000])
         else:
-            await _set_status(dataset_id, "failed", detail[:2000])
+            await _set_status(
+                dataset_id, "failed", f"This file could not be profiled.{detail}"[:2000]
+            )
         return "failed"
 
     async with get_sessionmaker()() as session:
@@ -385,7 +389,7 @@ async def describe_dataset(ctx: dict[str, Any], dataset_id: int) -> str:
                 dataset = await session.get(Dataset, dataset_id)
                 if dataset is not None:
                     dataset.describe_status = "pending"
-                    dataset.describe_error = f"AI provider busy; retrying in {delay} s"
+                    dataset.describe_error = retrying(exc, delay)
                     await session.commit()
             raise Retry(defer=delay) from exc
         return await _describe_failed(dataset_id, exc)
@@ -416,7 +420,7 @@ async def _describe_failed(dataset_id: int, exc: Exception) -> str:
         dataset = await session.get(Dataset, dataset_id)
         if dataset is not None:
             dataset.describe_status = "failed"
-            dataset.describe_error = f"{type(exc).__name__}: {exc}"[:2000]
+            dataset.describe_error = describe_failure(exc)
             await session.commit()
     return "failed"
 

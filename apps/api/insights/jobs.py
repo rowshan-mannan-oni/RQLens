@@ -11,6 +11,7 @@ from api.db.models import Insight, InsightRun, Project, Query, ResearchQuestion,
 from api.db.session import get_sessionmaker
 from api.insights.pipeline import CONFIG_VERSION, Question, generate
 from api.limits import ai_usage, over_limit_message
+from api.llm.errors import describe
 from api.llm.project import project_llm
 from api.routes.query import execute_logged
 from api.rq.schemas import Mapping
@@ -86,7 +87,7 @@ async def generate_insights(ctx: dict[str, Any], run_id: int) -> str:
         )
     except Exception as exc:
         log.exception("generate_insights %s failed", run_id)
-        await _finish(run_id, status="failed", error=f"{type(exc).__name__}: {exc}"[:2000])
+        await _finish(run_id, status="failed", error=describe(exc))
         return "failed"
 
     async with get_sessionmaker()() as session:

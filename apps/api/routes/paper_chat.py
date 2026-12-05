@@ -17,17 +17,16 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 from fastapi.responses import Response, StreamingResponse
-from openai import APIStatusError, RateLimitError
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.agent.loop import _rate_limited, retry_after
 from api.auth import CurrentUser
 from api.db.models import Message, Paper
 from api.db.session import get_sessionmaker
 from api.limits import WithinAIBudget
 from api.llm.client import LLMClient
+from api.llm.errors import explain
 from api.llm.project import project_llm
 from api.papers import chat_export, retrieval
 from api.papers.chat import Context, PaperRef, answer
@@ -444,11 +443,7 @@ async def _paper_refs(session: AsyncSession, paper_ids: list[int]) -> list[Paper
 
 
 def _error_text(exc: Exception) -> str:
-    if isinstance(exc, RateLimitError):
-        return _rate_limited(retry_after(exc))
-    if isinstance(exc, APIStatusError) and exc.status_code == 503:
-        return "The AI service is busy. Please try again in a moment."
-    return f"Something went wrong while answering: {type(exc).__name__}."
+    return explain(exc)
 
 
 def _message_out(

@@ -48,6 +48,7 @@ import {
   setCell,
   updateColumn,
 } from "@/app/projects/[id]/literature/actions";
+import { errorMessage } from "@/components/error-text";
 import type { ActionState } from "@/components/confirm-dialog";
 import {
   aiFailure,
@@ -1491,9 +1492,14 @@ function CellView({
           Not found{cell.note ? ` – ${cell.note}` : ""}
         </p>
       ) : cell.status === "failed" ? (
-        <p className="flex items-start gap-1 text-xs text-red-600 dark:text-red-400">
+        <p
+          className="flex items-start gap-1 text-xs text-red-600 dark:text-red-400"
+          title={cell.note ?? undefined}
+        >
           <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-          <span className="line-clamp-4">{cell.note ?? "Failed"}</span>
+          <span className="line-clamp-4">
+            {errorMessage(cell.note) ?? "Failed"}
+          </span>
         </p>
       ) : (
         <div

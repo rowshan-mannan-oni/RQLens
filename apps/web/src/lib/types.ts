@@ -10,6 +10,9 @@ export type Project = {
   created_at: string;
   role: "owner" | "editor" | "viewer";
   owner: string | null;
+  // On the project list only: what the project holds and when it last changed.
+  counts?: { datasets: number; papers: number; questions: number } | null;
+  last_activity?: string | null;
 };
 
 // What the researcher is trying to do (apps/api/brief.py). Every AI step that reads a research
