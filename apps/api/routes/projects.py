@@ -5,12 +5,21 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from redis.exceptions import LockError
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from api import samples
 from api.auth import CurrentUser
 from api.brief import ResearchBrief, parse_brief
-from api.db.models import Dataset, Project, ProjectMember, ResearchQuestion, User
+from api.db.models import (
+    Chat,
+    Dataset,
+    Message,
+    Paper,
+    Project,
+    ProjectMember,
+    ResearchQuestion,
+    User,
+)
 from api.limits import enforce_project_limit
 from api.routes.deps import (
     PROCESSING,
@@ -44,6 +53,9 @@ class ProjectOut(BaseModel):
     created_at: datetime
     role: str = "owner"  # owner | editor | viewer, for the signed-in user
     owner: str | None = None  # owner's name or email, on shared projects
+    # Filled on the project list only: what the project holds and when it last changed.
+    counts: dict[str, int] | None = None  # datasets, papers, questions
+    last_activity: datetime | None = None
 
     @field_validator("brief", mode="before")
     @classmethod
@@ -61,7 +73,7 @@ class ProjectUpdate(BaseModel):
 
 @router.get("")
 async def list_projects(user: CurrentUser, session: Session) -> list[ProjectOut]:
-    """The user's own projects, then projects shared with them."""
+    """The user's own projects, then projects shared with them, most recently active first."""
     own = await session.scalars(
         select(Project).where(Project.user_id == user.id).order_by(Project.created_at.desc())
     )
@@ -77,7 +89,45 @@ async def list_projects(user: CurrentUser, session: Session) -> list[ProjectOut]
         item = ProjectOut.model_validate(project)
         item.role, item.owner = role, owner.name or owner.email
         out.append(item)
+    await _add_activity(session, user.id, out)
+    # Most recently active first; your own projects before those shared with you.
+    out.sort(key=lambda p: (p.role != "owner", -(p.last_activity or p.created_at).timestamp()))
     return out
+
+
+async def _add_activity(session: Session, user_id: int, projects: list[ProjectOut]) -> None:
+    """Counts of datasets, papers and research questions, and the latest of: the project's
+    creation, a new dataset, paper or question, or a message in a chat this user can see."""
+    ids = [p.id for p in projects]
+    if not ids:
+        return
+    counts: dict[int, dict[str, int]] = {pid: {} for pid in ids}
+    latest: dict[int, datetime] = {p.id: p.created_at for p in projects}
+
+    def seen(pid: int, when: datetime | None) -> None:
+        if when is not None and when > latest[pid]:
+            latest[pid] = when
+
+    for key, model in (("datasets", Dataset), ("papers", Paper), ("questions", ResearchQuestion)):
+        rows = await session.execute(
+            select(model.project_id, func.count(model.id), func.max(model.created_at))
+            .where(model.project_id.in_(ids))
+            .group_by(model.project_id)
+        )
+        for pid, n, when in rows:
+            counts[pid][key] = int(n)
+            seen(pid, when)
+    visible = or_(Chat.shared.is_(True), Chat.created_by.is_(None), Chat.created_by == user_id)
+    for pid, when in await session.execute(
+        select(Chat.project_id, func.max(Message.created_at))
+        .join(Message, Message.chat_id == Chat.id)
+        .where(Chat.project_id.in_(ids), visible)
+        .group_by(Chat.project_id)
+    ):
+        seen(pid, when)
+    for p in projects:
+        p.counts = {k: counts[p.id].get(k, 0) for k in ("datasets", "papers", "questions")}
+        p.last_activity = latest[p.id]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

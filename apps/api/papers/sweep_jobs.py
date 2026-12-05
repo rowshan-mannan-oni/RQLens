@@ -11,6 +11,7 @@ from sqlalchemy import select
 from api.db.models import Paper, PaperSweep, PaperSweepAnswer, Passage, Project
 from api.db.session import get_sessionmaker
 from api.limits import ai_usage, over_limit_message
+from api.llm.errors import describe, retrying
 from api.llm.project import project_llm
 from api.review.extract import CellResult, PaperInput, extract
 from api.review.templates import TemplateColumn
@@ -82,15 +83,13 @@ async def sweep_paper(ctx: dict[str, Any], answer_id: int) -> str:
         attempt = int(ctx.get("job_try", 1))
         if attempt < TRIES:
             delay = RETRY_S * attempt
-            await _store(
-                answer_id, status="queued", note=f"AI provider busy; retrying in {delay} s"
-            )
+            await _store(answer_id, status="queued", note=retrying(exc, delay))
             raise Retry(defer=delay) from exc
-        await _store(answer_id, status="failed", note=f"AI provider busy: {exc}")
+        await _store(answer_id, status="failed", note=describe(exc))
         return "failed"
     except Exception as exc:
         log.exception("sweep_paper %s failed", answer_id)
-        await _store(answer_id, status="failed", note=f"{type(exc).__name__}: {exc}")
+        await _store(answer_id, status="failed", note=describe(exc))
         return "failed"
 
     cell: CellResult = result.cells[0]

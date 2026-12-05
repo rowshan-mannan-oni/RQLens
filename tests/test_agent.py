@@ -10,10 +10,11 @@ import pytest
 
 from api.agent.about import MAX_CHARS as ABOUT_MAX_CHARS
 from api.agent.about import About, ResolvedAbout, compose
-from api.agent.loop import Limits, Outcome, retry_after, run_agent
+from api.agent.loop import Limits, Outcome, run_agent
 from api.agent.papers import Found, Sentence
 from api.agent.tools import ColumnInfo, ProjectContext, TableInfo, ToolBox
 from api.llm.client import LLMClient
+from api.llm.errors import retry_after
 from api.llm.tracing import TraceRecord
 from api.sql.executor import QueryResult, run_query
 

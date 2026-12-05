@@ -35,6 +35,7 @@ import {
   reparsePaper,
   updatePaper,
 } from "@/app/projects/[id]/literature/actions";
+import { ErrorText } from "@/components/error-text";
 import type { ActionState } from "@/components/confirm-dialog";
 import { Pager, paginate } from "@/components/pager";
 import { formatAgo, formatBytes, formatInt } from "@/lib/format";
@@ -325,10 +326,12 @@ function PaperRow({
           />
         )}
         {p.error && (
-          <p className="mt-1 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400">
+          <div className="mt-1 flex items-start gap-1 text-xs text-amber-700 dark:text-amber-400">
             <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
-            {p.error}
-          </p>
+            <div className="min-w-0">
+              <ErrorText text={p.error} />
+            </div>
+          </div>
         )}
       </div>
       {p.ocr_pages_json && p.ocr_pages_json.length > 0 && (

@@ -19,6 +19,7 @@ from sqlalchemy import select
 from api.db.models import Paper, Passage, Project, ReviewCell, ReviewTable
 from api.db.session import get_sessionmaker
 from api.limits import ai_usage, over_limit_message
+from api.llm.errors import describe, retrying
 from api.llm.project import project_llm
 from api.review.extract import CellResult, PaperInput, extract
 from api.review.templates import TemplateColumn
@@ -115,13 +116,13 @@ async def extract_paper(
         if attempt < TRIES:
             delay = RETRY_S * attempt
             await _mark(table_id, paper_id, target, versions, "queued",
-                        f"AI provider busy; retrying in {delay} s")  # fmt: skip
+                        retrying(exc, delay))  # fmt: skip
             raise Retry(defer=delay) from exc
-        await _mark(table_id, paper_id, target, versions, "failed", f"AI provider busy: {exc}")
+        await _mark(table_id, paper_id, target, versions, "failed", describe(exc))
         return "failed"
     except Exception as exc:
         log.exception("extract_paper %s/%s failed", table_id, paper_id)
-        await _mark(table_id, paper_id, target, versions, "failed", f"{type(exc).__name__}: {exc}")
+        await _mark(table_id, paper_id, target, versions, "failed", describe(exc))
         return "failed"
 
     await _store(table_id, paper_id, result.cells, versions)

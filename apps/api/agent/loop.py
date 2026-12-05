@@ -22,6 +22,7 @@ from api.agent.about import compose
 from api.agent.papers import PaperCitation, check_citations
 from api.agent.tools import ToolBox
 from api.llm.client import LLMClient, Message, ToolCall
+from api.llm.errors import explain, rate_limited, retry_after
 
 PROMPT_VERSION = "chat_agent.v1"
 # The same prompt with a section on the project's papers, used when it has papers to search.
@@ -30,7 +31,6 @@ _PROMPTS = Path(__file__).parent.parent / "prompts"
 PROMPT = (_PROMPTS / f"{PROMPT_VERSION}.md").read_text(encoding="utf-8")
 PAPERS_PROMPT = (_PROMPTS / f"{PAPERS_PROMPT_VERSION}.md").read_text(encoding="utf-8")
 HISTORY_MESSAGES = 10
-RETRY_IN = re.compile(r"retry in (?:(\d+)m)?([\d.]+)s", re.IGNORECASE)
 SCHEMA_IN_PROMPT_CHARS = 30_000
 
 
@@ -183,15 +183,10 @@ async def run_agent(
                 yield {"type": "status", "text": f"Waiting {wait:.0f} s for the AI rate limit"}
                 await asyncio.sleep(wait + 1)
                 continue
-            yield finish("error", _rate_limited(wait), {}, None)
+            yield finish("error", rate_limited(wait), {}, None)
             return
         except Exception as exc:
-            yield finish(
-                "error",
-                f"The AI service failed: {type(exc).__name__}. Please try again in a minute.",
-                {},
-                None,
-            )
+            yield finish("error", explain(exc), {}, None)
             return
         llm_calls += 1
         tokens += result.input_tokens + result.output_tokens
@@ -301,23 +296,6 @@ _LIMIT_NOTES = {
     k: v + " Call final_answer now with what you have found, and say what is unfinished."
     for k, v in _LIMIT_NOTES.items()
 }
-
-
-def retry_after(exc: Exception) -> float | None:
-    """Seconds the provider asks us to wait, if it says (Gemini: "Please retry in 24.4s")."""
-    m = RETRY_IN.search(str(exc))  # "retry in 14h39m30s" (a daily limit) does not match
-    if m is None:
-        return None
-    return int(m.group(1) or 0) * 60 + float(m.group(2))
-
-
-def _rate_limited(wait: float | None) -> str:
-    if wait is None:
-        return (
-            "The AI service's usage limit has been reached (it may be a daily limit). "
-            "Please try again later."
-        )
-    return f"The AI service is busy (rate limit). Please try again in {wait:.0f} seconds."
 
 
 def _parse_args(call: ToolCall) -> dict[str, Any] | None:

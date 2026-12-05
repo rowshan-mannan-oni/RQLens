@@ -63,7 +63,7 @@ export function AskPapersPanel({
                   ? `Ask a question across ${ready === total ? "all " : ""}${formatInt(ready)} ${ready === 1 ? "paper" : "papers"}. Every answer cites the sentences it rests on, checked against the paper.`
                   : total > 0
                     ? "Your papers are being read. You can ask questions as soon as the first one is ready."
-                    : "Upload papers below, then ask questions across them. Every answer cites the sentences it rests on."}
+                    : "Once your papers are uploaded, ask questions across them. Every answer cites the sentences it rests on."}
               </p>
             </div>
           </div>

@@ -19,6 +19,7 @@ from api.agent.context import load_associations, load_project_context
 from api.db.models import Project, Query, ResearchQuestion, RQAssessment
 from api.db.session import get_sessionmaker
 from api.llm.client import LLMClient
+from api.llm.errors import describe, retrying
 from api.llm.project import project_llm
 from api.routes.query import execute_logged
 from api.rq import writer
@@ -109,13 +110,13 @@ async def assess_rq(ctx: dict[str, Any], rq_id: int, version: int) -> str:
         if attempt < TRIES:
             delay = RETRY_S * attempt
             await _set(rq_id, version, status="queued",
-                       error=f"AI provider busy; retrying in {delay} s")  # fmt: skip
+                       error=retrying(exc, delay))  # fmt: skip
             raise Retry(defer=delay) from exc
-        await _set(rq_id, version, status="failed", error=f"AI provider busy: {exc}"[:2000])
+        await _set(rq_id, version, status="failed", error=describe(exc))
         return "failed"
     except Exception as exc:
         log.exception("assess_rq %s failed", rq_id)
-        await _set(rq_id, version, status="failed", error=f"{type(exc).__name__}: {exc}"[:2000])
+        await _set(rq_id, version, status="failed", error=describe(exc))
         return "failed"
 
     async with get_sessionmaker()() as session:
@@ -198,7 +199,7 @@ async def suggest_rqs(ctx: dict[str, Any], project_id: int) -> str:
         )
     except Exception as exc:
         log.warning("suggest_rqs %s failed: %s", project_id, exc)
-        return await fail(f"{type(exc).__name__}: {exc}")
+        return await fail(describe(exc))
 
     async with get_sessionmaker()() as session:
         project = await session.get(Project, project_id)

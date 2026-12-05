@@ -11,6 +11,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 
+import { ErrorText } from "@/components/error-text";
 import { deleteDataset, deleteDatasets } from "@/app/projects/[id]/actions";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { PAGE_SIZE, Pager, paginate } from "@/components/pager";
@@ -306,9 +307,9 @@ export function DatasetList({
                     <p className="text-subtle truncate text-xs">{summary}</p>
                   )}
                   {d.status === "failed" && d.error && (
-                    <p className="mt-1 text-xs break-words text-red-600 dark:text-red-400">
-                      {d.error}
-                    </p>
+                    <div className="mt-1 text-xs break-words text-red-600 dark:text-red-400">
+                      <ErrorText text={d.error} />
+                    </div>
                   )}
                 </div>
                 <span

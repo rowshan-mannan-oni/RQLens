@@ -8,6 +8,7 @@ import {
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { ErrorText } from "@/components/error-text";
 import { auth } from "@/auth";
 import { deleteDataset } from "@/app/projects/[id]/actions";
 import { AutoRefresh } from "@/components/auto-refresh";
@@ -150,12 +151,15 @@ export default async function DatasetProfilePage(
       </div>
 
       {dataset.status === "ready" && dataset.error && (
-        <p
+        <div
           role="alert"
           className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
         >
-          {dataset.error.slice(0, 500)} The previous profile is shown.
-        </p>
+          <ErrorText
+            text={dataset.error}
+            suffix=" The previous profile is shown."
+          />
+        </div>
       )}
 
       {dataset.status !== "ready" ? (
@@ -285,11 +289,19 @@ function DescribeStatus({
         action={retry}
         className="flex flex-wrap items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
       >
-        <span>
-          <span aria-hidden>⚠ </span>
-          AI descriptions {status === "failed" ? "failed" : "were skipped"}
-          {error ? `: ${error.slice(0, 200)}` : "."}
-        </span>
+        <div className="min-w-0 flex-1">
+          {error ? (
+            <ErrorText
+              text={error}
+              prefix={`⚠ AI descriptions ${status === "failed" ? "failed" : "were skipped"}. `}
+            />
+          ) : (
+            <span>
+              ⚠ AI descriptions{" "}
+              {status === "failed" ? "failed" : "were skipped"}.
+            </span>
+          )}
+        </div>
         <button className="rounded-md border border-amber-300 px-2 py-1 text-xs font-medium hover:bg-amber-100 dark:border-amber-800 dark:hover:bg-amber-900/40">
           Try again
         </button>

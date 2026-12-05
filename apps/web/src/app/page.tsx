@@ -81,9 +81,11 @@ export default async function Home() {
                 </button>
               </form>
             ))}
-            <p className="text-subtle flex items-center gap-1.5 text-xs">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden />
-              The AI sees schema and statistics, never your raw rows.
+            <p className="text-subtle flex items-start gap-1.5 text-xs">
+              <ShieldCheck className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+              The AI sees your schema, statistics and query results, never the
+              whole table. Email addresses, phone numbers and IP addresses are
+              masked.
             </p>
           </div>
         </div>
